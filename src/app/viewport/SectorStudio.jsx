@@ -1,17 +1,18 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
-import SceneCanvas from "./SceneCanvas";
-import ViewportHud from "./ViewportHud";
-import ModelProperties from "./ModelProperties";
-import TreeFolderSection from "./TreeFolderSection";
-import TransformPopup from "./TransformPopup";
-import FloorMarkingPopup from "../configPopups/FloorMarkingPopup";
-import FpsCounter from "./FpsCounter";
-import TopBar from "./TopBar";
-import { useSectorState } from "./sectorState";
-import { saveSectorGlb, importProjectFile } from "./exportGlb";
-import LeftBar, { isModelResizable } from "./LeftBar";
+import SceneCanvas from "./canvas/SceneCanvas";
+import ViewportHud from "./ui/ViewportHud";
+import ModelProperties from "./ui/ModelProperties";
+import SceneOutliner from "./ui/SceneOutliner";
+import TransformPopup from "./ui/popups/TransformPopup";
+import FloorMarkingPopup from "./ui/popups/FloorMarkingPopup";
+import FpsCounter from "./ui/FpsCounter";
+import TopBar from "./ui/TopBar";
+import { useSectorState } from "./state/sectorState";
+import { saveSectorGlb, importProjectFile } from "./state/exportGlb";
+import LeftBar from "./ui/LeftBar";
+import { isModelResizable } from "./models/modelTypes";
 import { Icon } from "@iconify/react";
 
 export default function SectorStudio() {
@@ -622,6 +623,8 @@ export default function SectorStudio() {
             onDelete={() => {
               if (selectedIds.length > 0 || selectedId) removeItem(selectedId);
             }}
+            onUndo={undo}
+            onRedo={redo}
             isAddMenuOpen={contextMenu.isOpen}
             setIsAddMenuOpen={(open) =>
               setContextMenu((prev) => ({
@@ -702,9 +705,9 @@ export default function SectorStudio() {
           )}
         </div>
 
-        {/* ── Seção Direita Superior: TreeFolderSection ── */}
+        {/* ── Seção Direita Superior: SceneOutliner (Scene Collections & Outliner) ── */}
         <div className="col-start-2 row-start-1 relative w-full h-full min-h-0 min-w-0 rounded-lg overflow-hidden border border-white/[0.08] bg-[#1e1e21] flex flex-col">
-          <TreeFolderSection
+          <SceneOutliner
             items={items}
             selectedId={selectedId}
             selectedIds={selectedIds}

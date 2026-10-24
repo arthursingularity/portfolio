@@ -3,7 +3,8 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { useThree } from "@react-three/fiber";
-import { getSelectionWorldCenter } from "./transformUtils";
+import { getSelectionWorldCenter } from "../../state/transformUtils";
+import { getLastPointerPos } from "../../state/pointerTracker";
 
 /**
  * BlenderGrabModal (Mover G - Blender Style)
@@ -50,6 +51,9 @@ export default function BlenderGrabModal({
     initialPlaneIntersect: null,
     initialAxisParam: null,
     currentDelta: new THREE.Vector3(0, 0, 0),
+    virtualMouse: { x: 0, y: 0 },
+    initialVirtualMouse: { x: 0, y: 0 },
+    lastClientPos: null,
     activeTargets: [],
   });
 
@@ -107,6 +111,9 @@ export default function BlenderGrabModal({
           orbitControlsRef.current.enabled = true;
         }
         document.body.style.cursor = "default";
+        if (document.pointerLockElement) {
+          document.exitPointerLock?.();
+        }
         callbacksRef.current.onGrabInfoChange?.(null);
       }
       return;
@@ -164,17 +171,32 @@ export default function BlenderGrabModal({
     stateRef.current.axisLock = axisLock || null;
     stateRef.current.axisSpace = axisLock ? "global" : "none";
     stateRef.current.currentDelta = new THREE.Vector3(0, 0, 0);
-    stateRef.current.initialMouse = null;
-    stateRef.current.initialPlaneIntersect = null;
-    stateRef.current.initialAxisParam = null;
 
-    // Projeta o pivô 3D na tela 2D
+    // Projeta o pivô 3D na tela 2D (coordenadas locais do canvas)
     camera.updateMatrixWorld();
     const proj = pivot.clone().project(camera);
     const rect = gl.domElement.getBoundingClientRect();
-    const centerScreenX = ((proj.x + 1) / 2) * rect.width + rect.left;
-    const centerScreenY = ((-proj.y + 1) / 2) * rect.height + rect.top;
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    const centerScreenX = ((proj.x + 1) / 2) * w;
+    const centerScreenY = ((-proj.y + 1) / 2) * h;
     stateRef.current.centerScreen = { x: centerScreenX, y: centerScreenY };
+
+    const pointer = getLastPointerPos();
+    let initialCanvasMouseX = centerScreenX;
+    let initialCanvasMouseY = centerScreenY;
+
+    if (pointer.clientX !== null && pointer.clientY !== null) {
+      initialCanvasMouseX = pointer.clientX - rect.left;
+      initialCanvasMouseY = pointer.clientY - rect.top;
+    }
+
+    stateRef.current.virtualMouse = { x: initialCanvasMouseX, y: initialCanvasMouseY };
+    stateRef.current.initialVirtualMouse = { x: initialCanvasMouseX, y: initialCanvasMouseY };
+    stateRef.current.lastClientPos = {
+      x: pointer.clientX ?? (rect.left + initialCanvasMouseX),
+      y: pointer.clientY ?? (rect.top + initialCanvasMouseY),
+    };
 
     // Desativa OrbitControls durante o movimento
     if (orbitControlsRef?.current) {
@@ -182,15 +204,30 @@ export default function BlenderGrabModal({
     }
     document.body.style.cursor = "move";
 
+    // Tenta solicitar PointerLock estilo Blender para movimentação infinita
+    try {
+      if (gl.domElement && !document.pointerLockElement) {
+        const p = gl.domElement.requestPointerLock?.();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      }
+    } catch (e) {}
+
+    const primaryTarget = effectiveTargets[0];
+    const targetNode = primaryTarget ? targetRegistryRef?.current?.[primaryTarget.id] : null;
+    const axisVec = getAxisVector(axisLock, "global", targetNode);
+
     callbacksRef.current.onTransformStart?.(rawTargets[0]?.id);
+
+    const wrappedX = ((initialCanvasMouseX % w) + w) % w;
+    const wrappedY = ((initialCanvasMouseY % h) + h) % h;
 
     callbacksRef.current.onGrabInfoChange?.({
       axisLock: axisLock || null,
       axisSpace: axisLock ? "global" : "none",
-      axisVector: null,
+      axisVector: axisVec,
       deltaVector: new THREE.Vector3(0, 0, 0),
       deltaAmount: 0,
-      mousePos: { x: centerScreenX, y: centerScreenY },
+      mousePos: { x: wrappedX, y: wrappedY },
       centerPos: { x: centerScreenX, y: centerScreenY },
       pivot3D: pivot,
     });
@@ -260,11 +297,26 @@ export default function BlenderGrabModal({
 
     s.axisLock = nextAxis;
     s.axisSpace = nextSpace;
-    s.initialAxisParam = null; // Reseta referência para não saltar
+
+    // Reseta referência para não saltar na mudança de eixo
+    s.initialVirtualMouse = { ...s.virtualMouse };
+    s.activeTargets.forEach((it) => {
+      const node = targetRegistryRef?.current?.[it.id];
+      if (node) {
+        s.initialData[it.id] = new THREE.Vector3(node.position.x, node.position.y, node.position.z);
+      }
+    });
+    s.currentDelta = new THREE.Vector3(0, 0, 0);
 
     const primaryTarget = s.activeTargets[0];
     const targetNode = primaryTarget ? targetRegistryRef?.current?.[primaryTarget.id] : null;
     const axisVec = getAxisVector(nextAxis, nextSpace, targetNode);
+
+    const rect = gl.domElement.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    const wrappedX = ((s.virtualMouse.x % w) + w) % w;
+    const wrappedY = ((s.virtualMouse.y % h) + h) % h;
 
     callbacksRef.current.setAxisLock?.(nextAxis);
     callbacksRef.current.onGrabInfoChange?.({
@@ -273,7 +325,7 @@ export default function BlenderGrabModal({
       axisVector: axisVec,
       deltaVector: s.currentDelta,
       deltaAmount: 0,
-      mousePos: s.centerScreen,
+      mousePos: { x: wrappedX, y: wrappedY },
       centerPos: s.centerScreen,
       pivot3D: s.pivot3D,
     });
@@ -283,6 +335,10 @@ export default function BlenderGrabModal({
   const confirmGrab = () => {
     const s = stateRef.current;
     if (!s.isGrabbing) return;
+
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
 
     const updates = s.activeTargets.map((it) => {
       const node = targetRegistryRef?.current?.[it.id];
@@ -329,6 +385,10 @@ export default function BlenderGrabModal({
     const s = stateRef.current;
     if (!s.isGrabbing) return;
 
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+
     if (justFinishedTransformRef) {
       justFinishedTransformRef.current = true;
     }
@@ -357,103 +417,84 @@ export default function BlenderGrabModal({
 
   // Event Listeners globais de Mouse e Teclado
   useEffect(() => {
-    const raycaster = new THREE.Raycaster();
-
     const handlePointerMove = (e) => {
       const s = stateRef.current;
       if (!s.isGrabbing) return;
 
       const rect = gl.domElement.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
-      );
-      raycaster.setFromCamera(ndc, camera);
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
 
-      // Inicializa ponto de partida do mouse e plano de visão se ainda não capturado
-      const cameraDir = camera.getWorldDirection(new THREE.Vector3());
-      const viewPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(
-        cameraDir.clone().negate(),
-        s.pivot3D
-      );
+      camera.updateMatrixWorld();
+      const proj = s.pivot3D.clone().project(camera);
+      s.centerScreen = {
+        x: ((proj.x + 1) / 2) * w,
+        y: ((-proj.y + 1) / 2) * h,
+      };
 
-      const planeIntersect = new THREE.Vector3();
-      const hasIntersect = raycaster.ray.intersectPlane(viewPlane, planeIntersect);
-
-      if (!s.initialMouse) {
-        s.initialMouse = { x: e.clientX, y: e.clientY };
-        s.initialPlaneIntersect = hasIntersect ? planeIntersect.clone() : s.pivot3D.clone();
+      // Cálculo contínuo com suporte a PointerLock e delta de mouse
+      let dx = 0;
+      let dy = 0;
+      const isLocked = Boolean(document.pointerLockElement);
+      if (isLocked && typeof e.movementX === "number") {
+        dx = e.movementX;
+        dy = e.movementY;
+      } else {
+        if (s.lastClientPos) {
+          dx = e.clientX - s.lastClientPos.x;
+          dy = e.clientY - s.lastClientPos.y;
+        } else {
+          s.virtualMouse.x = e.clientX - rect.left;
+          s.virtualMouse.y = e.clientY - rect.top;
+          s.initialVirtualMouse = { x: s.virtualMouse.x, y: s.virtualMouse.y };
+        }
       }
+      s.lastClientPos = { x: e.clientX, y: e.clientY };
 
-      let deltaVector = new THREE.Vector3();
+      s.virtualMouse.x += dx;
+      s.virtualMouse.y += dy;
+
+      // Wrap cíclico contínuo estilo Blender nos limites da Seção 1 (Canvas)
+      const wrappedX = ((s.virtualMouse.x % w) + w) % w;
+      const wrappedY = ((s.virtualMouse.y % h) + h) % h;
 
       const primaryTarget = s.activeTargets[0];
       const targetNode = primaryTarget ? targetRegistryRef?.current?.[primaryTarget.id] : null;
       const axisVec = getAxisVector(s.axisLock, s.axisSpace, targetNode);
 
-      if (axisVec) {
-        // Cálculo geométrico do ponto mais próximo entre retas reversas (Skew Lines)
-        const p1 = raycaster.ray.origin;
-        const d1 = raycaster.ray.direction;
-        const p2 = s.pivot3D;
-        const d2 = axisVec;
+      if (!axisVec) return;
 
-        const v = new THREE.Vector3().subVectors(p1, p2);
-        const a = d1.dot(d1); // 1
-        const b = d1.dot(d2);
-        const c = d2.dot(d2); // 1
-        const d = d1.dot(v);
-        const ev = d2.dot(v);
+      // Projeção 3D do eixo na tela 2D (em pixels por metro)
+      const p0 = s.pivot3D.clone().project(camera);
+      const p1 = s.pivot3D.clone().add(axisVec).project(camera);
+      const screenDir = new THREE.Vector2(
+        (p1.x - p0.x) * w * 0.5,
+        -(p1.y - p0.y) * h * 0.5
+      );
+      const len = screenDir.length();
 
-        const denom = a * c - b * b;
-        let sParam = 0;
+      const mouseDeltaX = s.virtualMouse.x - s.initialVirtualMouse.x;
+      const mouseDeltaY = s.virtualMouse.y - s.initialVirtualMouse.y;
 
-        if (Math.abs(denom) > 1e-4) {
-          sParam = (ev - b * d) / denom;
-        } else {
-          // Fallback se a câmera estiver olhando diretamente pelo eixo
-          const projP0 = p2.clone().project(camera);
-          const projP1 = p2.clone().add(d2).project(camera);
-          const screenDir = new THREE.Vector2(
-            (projP1.x - projP0.x) * rect.width * 0.5,
-            -(projP1.y - projP0.y) * rect.height * 0.5
-          );
-          const len = screenDir.length();
-          if (len > 0.001) {
-            screenDir.divideScalar(len);
-            const mouseDelta = new THREE.Vector2(
-              e.clientX - s.initialMouse.x,
-              e.clientY - s.initialMouse.y
-            );
-            const distToCam = camera.position ? camera.position.distanceTo(p2) : 10;
-            const fovRad = ((camera.fov || 50) * Math.PI) / 180;
-            const worldPerPixel = (2 * distToCam * Math.tan(fovRad / 2)) / Math.max(1, rect.height);
-            sParam = mouseDelta.dot(screenDir) * worldPerPixel;
-          }
-        }
-
-        if (s.initialAxisParam === null) {
-          s.initialAxisParam = sParam;
-        }
-
-        let deltaS = sParam - s.initialAxisParam;
-
-        if (e.shiftKey) {
-          deltaS *= 0.15; // Precisão fina
-        }
-
-        if (snapToGrid) {
-          const snap = gridSnapSize || 0.025;
-          deltaS = Math.round(deltaS / snap) * snap;
-        }
-
-        deltaS = Math.round(deltaS * 1000) / 1000;
-        deltaVector = axisVec.clone().multiplyScalar(deltaS);
+      let deltaS = 0;
+      if (len > 0.001) {
+        // Projeção escalar acumulada: deltaPixels / len = metros no mundo 3D
+        deltaS = (mouseDeltaX * screenDir.x + mouseDeltaY * screenDir.y) / (len * len);
       } else {
-        // Movimentação livre desativada: movimento exclusivo nos eixos X, Y ou Z
-        return;
+        deltaS = -mouseDeltaY * 0.01;
       }
 
+      if (e.shiftKey) {
+        deltaS *= 0.15; // Precisão fina
+      }
+
+      if (snapToGrid) {
+        const snap = gridSnapSize || 0.025;
+        deltaS = Math.round(deltaS / snap) * snap;
+      }
+
+      deltaS = Math.round(deltaS * 1000) / 1000;
+      const deltaVector = axisVec.clone().multiplyScalar(deltaS);
       s.currentDelta = deltaVector;
 
       // Aplica a nova posição diretamente aos nós do Three.js
@@ -471,12 +512,7 @@ export default function BlenderGrabModal({
       });
 
       // Quantidade métrica de deslocamento no eixo ativo
-      let deltaAmount = 0;
-      if (s.axisLock && axisVec) {
-        deltaAmount = deltaVector.dot(axisVec);
-      } else {
-        deltaAmount = deltaVector.length();
-      }
+      const deltaAmount = deltaS;
 
       callbacksRef.current.onGrabInfoChange?.({
         axisLock: s.axisLock,
@@ -484,7 +520,7 @@ export default function BlenderGrabModal({
         axisVector: axisVec,
         deltaVector,
         deltaAmount,
-        mousePos: { x: e.clientX, y: e.clientY },
+        mousePos: { x: wrappedX, y: wrappedY },
         centerPos: s.centerScreen,
         pivot3D: s.pivot3D,
       });

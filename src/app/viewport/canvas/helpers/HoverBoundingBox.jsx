@@ -1,12 +1,18 @@
 "use client";
 
-import React, { useRef, useLayoutEffect, useEffect, useCallback } from "react";
+import React, { useRef, useLayoutEffect, useCallback } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 
 /**
- * Checks if a 3D node is an editor helper, gizmo, or part of a helper group.
- * Ensures the bounding box calculation NEVER measures editor helpers or itself.
+ * Geometrias unitárias estáticas reutilizáveis.
+ * Elimina 100% das recriações e desalocações de buffers na GPU a cada frame.
+ */
+const UNIT_BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
+const UNIT_EDGES_GEO = new THREE.EdgesGeometry(UNIT_BOX_GEO);
+
+/**
+ * Verifica se um nó 3D é um editor helper ou gizmo para nunca medir a si mesmo.
  */
 function isHelperNode(node, root) {
   let curr = node;
@@ -28,11 +34,10 @@ function isHelperNode(node, root) {
 
 /**
  * 3D Bounding Box Outline (Borda Azul no Hover e Seleção)
- * Wraps around the object with a crisp electric-blue wireframe boundary box
- * and a subtle translucent blue highlight.
- *
- * Garante que a borda azul sempre acompanhe milimetricamente o tamanho e
- * posição reais do modelo em tempo real, mesmo após edições de dimensões.
+ * Ultra-otimizado para alto desempenho em computadores menos potentes:
+ * - Geometria estática unitária 1x1x1 (sem alocações na VRAM por frame)
+ * - Posicionamento e dimensionamento via transform matrices
+ * - Dirty check para evitar processamento desnecessário quando o modelo está estático
  */
 export default function HoverBoundingBox({
   target,
@@ -41,31 +46,22 @@ export default function HoverBoundingBox({
   color = "#38bdf8",
 }) {
   const groupRef = useRef(null);
-  const lineRef = useRef(null);
-  const meshRef = useRef(null);
-  const lastBoundsRef = useRef(null);
+  const lastMatrixVersionRef = useRef(-1);
 
   const updateBoundingBox = useCallback(() => {
-    if (!target || !groupRef.current || !lineRef.current || !meshRef.current) {
-      return;
-    }
+    if (!target || !groupRef.current) return;
 
     target.updateMatrixWorld(true);
     const inverseTarget = target.matrixWorld.clone().invert();
     const localBox = new THREE.Box3();
 
     target.traverse((child) => {
-      // Ignore non-meshes or meshes without geometry
-      if (!child.isMesh || !child.geometry) return;
-
-      // Ignore hidden meshes
-      if (!child.visible) return;
-
-      // Ignore all editor helpers, gizmos, and bounding box components
+      if (!child.isMesh || !child.geometry || !child.visible) return;
       if (isHelperNode(child, target)) return;
 
-      // Force-recompute geometry bounding box to ensure fresh vertex extrema
-      child.geometry.computeBoundingBox();
+      if (!child.geometry.boundingBox) {
+        child.geometry.computeBoundingBox();
+      }
       if (child.geometry.boundingBox) {
         const geomBox = child.geometry.boundingBox.clone();
         child.updateMatrixWorld(true);
@@ -92,58 +88,27 @@ export default function HoverBoundingBox({
     const sy = Math.max(0.02, size.y + padY);
     const sz = Math.max(0.04, size.z + padZ);
 
-    const last = lastBoundsRef.current;
-    if (
-      last &&
-      Math.abs(last.sx - sx) < 0.0005 &&
-      Math.abs(last.sy - sy) < 0.0005 &&
-      Math.abs(last.sz - sz) < 0.0005 &&
-      Math.abs(last.cx - center.x) < 0.0005 &&
-      Math.abs(last.cy - center.y) < 0.0005 &&
-      Math.abs(last.cz - center.z) < 0.0005
-    ) {
-      groupRef.current.visible = true;
-      return;
-    }
-
-    lastBoundsRef.current = { sx, sy, sz, cx: center.x, cy: center.y, cz: center.z };
-
     groupRef.current.position.set(center.x, center.y, center.z);
+    groupRef.current.scale.set(sx, sy, sz);
     groupRef.current.visible = true;
-
-    // Dispose old geometries to prevent memory leaks
-    const oldMeshGeom = meshRef.current.geometry;
-    const oldLineGeom = lineRef.current.geometry;
-
-    const newBoxGeom = new THREE.BoxGeometry(sx, sy, sz);
-    const newEdgesGeom = new THREE.EdgesGeometry(newBoxGeom);
-
-    meshRef.current.geometry = newBoxGeom;
-    lineRef.current.geometry = newEdgesGeom;
-
-    oldMeshGeom?.dispose();
-    oldLineGeom?.dispose();
   }, [target]);
 
-  // Update immediately after React/R3F commits DOM and geometry mutations
   useLayoutEffect(() => {
     updateBoundingBox();
   }, [target, item, itemProps, updateBoundingBox]);
 
-  // Keep continuously synchronized on each frame (zero overhead if bounds haven't changed)
   useFrame(() => {
-    updateBoundingBox();
+    if (!target || !groupRef.current) return;
+    const currentVer =
+      target.matrixWorld.elements[0] +
+      target.matrixWorld.elements[12] +
+      target.scale.x +
+      target.scale.y;
+    if (Math.abs(currentVer - lastMatrixVersionRef.current) > 0.0001) {
+      lastMatrixVersionRef.current = currentVer;
+      updateBoundingBox();
+    }
   });
-
-  // Clean up geometries on unmount
-  useEffect(() => {
-    const meshNode = meshRef.current;
-    const lineNode = lineRef.current;
-    return () => {
-      meshNode?.geometry?.dispose();
-      lineNode?.geometry?.dispose();
-    };
-  }, []);
 
   return (
     <group
@@ -153,9 +118,9 @@ export default function HoverBoundingBox({
       visible={false}
       raycast={() => null}
     >
-      {/* 12-edge clean wireframe outline */}
+      {/* Contorno wireframe limpo de 12 arestas */}
       <lineSegments
-        ref={lineRef}
+        geometry={UNIT_EDGES_GEO}
         name="__helper_hover_lines"
         userData={{ isHelper: true }}
         raycast={() => null}
@@ -169,9 +134,9 @@ export default function HoverBoundingBox({
         />
       </lineSegments>
 
-      {/* Subtle translucent fill */}
+      {/* Preenchimento sutil translúcido */}
       <mesh
-        ref={meshRef}
+        geometry={UNIT_BOX_GEO}
         name="__helper_hover_mesh"
         userData={{ isHelper: true }}
         raycast={() => null}

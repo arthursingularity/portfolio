@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import * as THREE from "three";
-import { isModelResizable } from "./LeftBar";
-import { GAVETAS_GAP } from "./models/DrawerGModel";
+import { isModelResizable } from "../models/modelTypes";
+import { getDrawerGColumnStep } from "../models/DrawerGModel";
 
 const STORAGE_KEY = "sector_studio_scene_data_v3";
 const CLIPBOARD_KEY = "sector_studio_clipboard_v1";
@@ -79,6 +79,26 @@ function sanitizeBoxGroups(itemList) {
         }
       });
     }
+
+    // Garante que cada cluster de caixas multiplicadas tenha conexões laterais perfeitas
+    clusters.forEach((cluster) => {
+      if (cluster.length > 1) {
+        const sorted = [...cluster].sort((a, b) => {
+          const numA = parseInt(a.name?.match(/\s+(\d+)$/)?.[1] || "0", 10);
+          const numB = parseInt(b.name?.match(/\s+(\d+)$/)?.[1] || "0", 10);
+          if (numA && numB) return numA - numB;
+          const dx = (a.position?.[0] ?? 0) - (b.position?.[0] ?? 0);
+          if (Math.abs(dx) > 0.001) return dx;
+          return (a.position?.[2] ?? 0) - (b.position?.[2] ?? 0);
+        });
+
+        sorted.forEach((b, idx) => {
+          if (!b.props) b.props = {};
+          b.props.connectedLeft = idx > 0;
+          b.props.connectedRight = idx < sorted.length - 1;
+        });
+      }
+    });
   });
 
   return itemList;
@@ -344,11 +364,6 @@ export function useSectorState() {
                 color: "#26272B",
                 cageColor: "#ff6600",
                 plateColor: "#DBDBDB",
-                tamanho: 18,
-                escalaAltura: 1.0,
-                topGap: 0.035,
-                hasFeet: true,
-                legHeight: 0.07,
               },
             });
           }
@@ -504,6 +519,7 @@ export function useSectorState() {
       // Se for uma caixa branca e a atualização envolver Trilho, Varal ou Trilho Duplo,
       // sincroniza todas as caixas pertencentes àquela multiplicação específica
       let connectedBoxIds = null;
+      let connectionMap = null;
       if (
         target?.type === "box" &&
         (
@@ -515,15 +531,34 @@ export function useSectorState() {
         )
       ) {
         if (targetGroupId) {
-          connectedBoxIds = new Set(
-            items
-              .filter(
-                (it) =>
-                  it.type === "box" &&
-                  (it.groupId === targetGroupId || it.props?.groupId === targetGroupId)
-              )
-              .map((it) => it.id)
+          const groupBoxes = items.filter(
+            (it) =>
+              it.type === "box" &&
+              (it.groupId === targetGroupId || it.props?.groupId === targetGroupId)
           );
+
+          if (groupBoxes.length > 0) {
+            connectedBoxIds = new Set(groupBoxes.map((it) => it.id));
+
+            if (groupBoxes.length > 1) {
+              const sorted = [...groupBoxes].sort((a, b) => {
+                const numA = parseInt(a.name?.match(/\s+(\d+)$/)?.[1] || "0", 10);
+                const numB = parseInt(b.name?.match(/\s+(\d+)$/)?.[1] || "0", 10);
+                if (numA && numB) return numA - numB;
+                const dx = (a.position?.[0] ?? 0) - (b.position?.[0] ?? 0);
+                if (Math.abs(dx) > 0.001) return dx;
+                return (a.position?.[2] ?? 0) - (b.position?.[2] ?? 0);
+              });
+
+              connectionMap = new Map();
+              sorted.forEach((b, idx) => {
+                connectionMap.set(b.id, {
+                  connectedLeft: idx > 0,
+                  connectedRight: idx < sorted.length - 1,
+                });
+              });
+            }
+          }
         }
       }
 
@@ -588,9 +623,14 @@ export function useSectorState() {
       setItems((prev) =>
         prev.map((item) => {
           if (connectedBoxIds && connectedBoxIds.has(item.id)) {
+            const conns = connectionMap?.get(item.id) || {};
             return {
               ...item,
-              props: { ...item.props, ...propUpdates },
+              props: {
+                ...item.props,
+                ...propUpdates,
+                ...conns,
+              },
             };
           }
           if (item.id === id) {
@@ -795,16 +835,8 @@ export function useSectorState() {
           (a, b) => (a.props?.tierIndex ?? 0) - (b.props?.tierIndex ?? 0)
         );
 
-        // Dimensões físicas da Gaiola / Gaveta G
-        const tamanho = Number(target.props?.tamanho) || 18;
-        const scaleFactor = Math.max(0.01, tamanho / 10);
-        const W = Math.max(0.15, Number(target.props?.width) || 0.36);
-        const sideGap = 0.008;
-        const barSize = 0.012;
-        const cageW = W + sideGap * 2 + barSize * 2; // 0.40m
-        const larguraTotal = cageW * scaleFactor; // 0.72m
-        const gapOffset = customGap !== undefined ? Number(customGap) : (GAVETAS_GAP ?? 0);
-        const PASSO_COLUNA = larguraTotal + gapOffset;
+        // Passo da coluna calculado exclusivamente pela configuração do DrawerGModel
+        const PASSO_COLUNA = getDrawerGColumnStep(customGap);
 
         const rot = target.rotation || [0, 0, 0];
         const dir = new THREE.Vector3(PASSO_COLUNA, 0, 0).applyEuler(
@@ -947,7 +979,7 @@ export function useSectorState() {
           doubleRail: hasDoubleRail,
           trilhoDuplo: hasDoubleRail,
           connectedLeft: false,
-          connectedRight: hasRail ? count > 1 : false,
+          connectedRight: count > 1,
         },
       };
 
@@ -987,8 +1019,8 @@ export function useSectorState() {
             varal: hasVaral,
             doubleRail: hasDoubleRail,
             trilhoDuplo: hasDoubleRail,
-            connectedLeft: hasRail ? true : false,
-            connectedRight: hasRail ? !isLast : false,
+            connectedLeft: true,
+            connectedRight: !isLast,
           },
         });
       }

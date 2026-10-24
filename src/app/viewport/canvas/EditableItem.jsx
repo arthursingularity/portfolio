@@ -2,17 +2,17 @@
 
 import React, { useRef, useEffect, useState, useCallback } from "react";
 import * as THREE from "three";
-import PalletModel from "./models/PalletModel";
-import FloorModel from "./models/FloorModel";
-import BoxModel from "./models/BoxModel";
-import DrawerGModel from "./models/DrawerGModel";
-import WallModel from "./models/WallModel";
-import BarModel from "./models/BarModel";
-import CubeModel from "./models/CubeModel";
-import JoinedModel from "./models/JoinedModel";
-import UlmaMModel from "./models/UlmaMModel";
-import UlmaPModel from "./models/UlmaPModel";
-import HoverBoundingBox from "./HoverBoundingBox";
+import PalletModel from "../models/PalletModel";
+import FloorModel from "../models/FloorModel";
+import BoxModel from "../models/BoxModel";
+import DrawerGModel from "../models/DrawerGModel";
+import WallModel from "../models/WallModel";
+import BarModel from "../models/BarModel";
+import CubeModel from "../models/CubeModel";
+import JoinedModel from "../models/JoinedModel";
+import UlmaMModel from "../models/UlmaMModel";
+import UlmaPModel from "../models/UlmaPModel";
+import HoverBoundingBox from "./helpers/HoverBoundingBox";
 
 export default function EditableItem({
   item,

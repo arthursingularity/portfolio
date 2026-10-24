@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { Icon } from "@iconify/react";
 import ColorPicker from "./ColorPicker";
 
-import { BOX_PALETTE_COLORS, DEFAULT_BOX_COLOR } from "./models/boxConfig";
+import { BOX_PALETTE_COLORS, DEFAULT_BOX_COLOR } from "../models/boxConfig";
 
 export default function ModelProperties({
   item,

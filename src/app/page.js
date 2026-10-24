@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 
 const SectorStudio = dynamic(
-  () => import("../components/viewport/SectorStudio"),
+  () => import("./viewport/SectorStudio"),
   {
     ssr: false,
     loading: () => (

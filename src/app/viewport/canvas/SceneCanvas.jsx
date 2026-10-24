@@ -4,12 +4,13 @@ import React, { useRef, useState, useEffect, useCallback } from "react";
 import * as THREE from "three";
 import { Canvas, useThree } from "@react-three/fiber";
 import { OrbitControls, GizmoHelper, GizmoViewport } from "@react-three/drei";
-import BlenderGrid from "./BlenderGrid";
+import BlenderGrid from "./helpers/BlenderGrid";
 import EditableItem from "./EditableItem";
-import BlenderScaleModal from "./BlenderScaleModal";
-import BlenderGrabModal from "./BlenderGrabModal";
-import BlenderAxisGuide from "./BlenderAxisGuide";
-import SelectionGizmo from "./SelectionGizmo";
+import BlenderScaleModal from "./helpers/BlenderScaleModal";
+import BlenderGrabModal from "./helpers/BlenderGrabModal";
+import BlenderAxisGuide from "./helpers/BlenderAxisGuide";
+import SelectionGizmo from "./helpers/SelectionGizmo";
+import GroupHoverBoundingBox from "./helpers/GroupHoverBoundingBox";
 
 /**
  * Helper component inside Canvas to keep camera, viewport size, and renderer live
@@ -170,6 +171,79 @@ export default function SceneCanvas({
         ? [selectedItem]
         : [];
 
+  const hoveredItem = hoveredId ? items.find((it) => it.id === hoveredId) : null;
+  const hoveredGroupItems = React.useMemo(() => {
+    if (!hoveredItem) return [];
+    const gid = hoveredItem.groupId || hoveredItem.props?.groupId;
+    const fid = (hoveredItem.isMultiplied || hoveredItem.props?.isMultiplied)
+      ? (hoveredItem.folderId || hoveredItem.props?.folderId)
+      : null;
+
+    if (!gid && !fid) return [];
+
+    const group = items.filter((it) => {
+      if (it.hidden) return false;
+      if (gid && (it.groupId === gid || it.props?.groupId === gid)) return true;
+      if (fid && (it.folderId === fid || it.props?.folderId === fid)) return true;
+      return false;
+    });
+
+    return group.length > 1 ? group : [];
+  }, [hoveredItem, items]);
+
+  const selectedGroupItems = React.useMemo(() => {
+    if (!activeSelectedItems || activeSelectedItems.length === 0) return [];
+
+    const groupIds = new Set();
+    const folderIds = new Set();
+    activeSelectedItems.forEach((it) => {
+      const gid = it.groupId || it.props?.groupId;
+      if (gid) groupIds.add(gid);
+      if (it.isMultiplied || it.props?.isMultiplied) {
+        const fid = it.folderId || it.props?.folderId;
+        if (fid) folderIds.add(fid);
+      }
+    });
+
+    if (groupIds.size === 0 && folderIds.size === 0) return [];
+
+    const group = items.filter((it) => {
+      if (it.hidden) return false;
+      const gid = it.groupId || it.props?.groupId;
+      if (gid && groupIds.has(gid)) return true;
+      const fid = it.folderId || it.props?.folderId;
+      if (fid && folderIds.has(fid)) return true;
+      return false;
+    });
+
+    return group.length > 1 ? group : [];
+  }, [activeSelectedItems, items]);
+
+  const activeGroupBoxes = React.useMemo(() => {
+    const list = [];
+    const seenGroupKeys = new Set();
+
+    // 1. Grupo do modelo selecionado (mantém a borda amarela visível na seleção)
+    if (selectedGroupItems.length > 1) {
+      const first = selectedGroupItems[0];
+      const key = first.groupId || first.props?.groupId || first.folderId || first.props?.folderId || first.id;
+      seenGroupKeys.add(key);
+      list.push({ key: `group-sel-${key}`, items: selectedGroupItems });
+    }
+
+    // 2. Grupo do modelo sob hover (se for diferente do selecionado)
+    if (hoveredGroupItems.length > 1) {
+      const first = hoveredGroupItems[0];
+      const key = first.groupId || first.props?.groupId || first.folderId || first.props?.folderId || first.id;
+      if (!seenGroupKeys.has(key)) {
+        seenGroupKeys.add(key);
+        list.push({ key: `group-hov-${key}`, items: hoveredGroupItems });
+      }
+    }
+
+    return list;
+  }, [selectedGroupItems, hoveredGroupItems]);
+
   const isGrabTransforming = Boolean(isModalGrab && axisLock);
   const isScaleTransforming = Boolean(transformMode === "size");
   const isCurrentlyTransforming =
@@ -208,6 +282,56 @@ export default function SceneCanvas({
       }, 200);
     },
     [activeSelectedIds, onSelect, selectedId, setSelectedIds]
+  );
+
+  const handleItemPointerOver = useCallback(
+    (id) => {
+      if (
+        isCurrentlyTransforming ||
+        isTransformingRef.current ||
+        justFinishedTransformRef.current
+      ) {
+        return;
+      }
+      setHoveredId(id);
+    },
+    [isCurrentlyTransforming]
+  );
+
+  const handleItemPointerOut = useCallback(
+    (id) => {
+      if (
+        isCurrentlyTransforming ||
+        isTransformingRef.current ||
+        justFinishedTransformRef.current
+      ) {
+        return;
+      }
+      setHoveredId((cur) => (cur === id ? null : cur));
+    },
+    [isCurrentlyTransforming]
+  );
+
+  const handleItemSelect = useCallback(
+    (newId, isMulti) => {
+      if (
+        justFinishedBoxDragRef.current ||
+        justFinishedTransformRef.current ||
+        isTransformingRef.current ||
+        isCurrentlyTransforming
+      ) {
+        return;
+      }
+      if (
+        newId !== selectedId &&
+        selectedItem?.type === "floor" &&
+        selectedItem?.props?.markingMode
+      ) {
+        onUpdateProps?.(selectedItem.id, { markingMode: false });
+      }
+      onSelect?.(newId, isMulti);
+    },
+    [isCurrentlyTransforming, selectedId, selectedItem, onUpdateProps, onSelect]
   );
 
   const isFloorMarkingActive = Boolean(
@@ -345,7 +469,11 @@ export default function SceneCanvas({
     <div
       ref={containerRef}
       className={`relative w-full h-full select-none overflow-hidden ${
-        transformMode === "select" ? "cursor-crosshair" : ""
+        (scaleInfo || grabInfo)
+          ? "cursor-none"
+          : transformMode === "select"
+          ? "cursor-crosshair"
+          : ""
       }`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -358,6 +486,7 @@ export default function SceneCanvas({
       style={{
         background:
           "radial-gradient(ellipse at 50% 45%, #46464a 0%, #38383c 60%, #2e2e32 100%)",
+        cursor: (scaleInfo || grabInfo) ? "none" : undefined,
       }}
     >
       {/* Visual Box Selection Rect (matches desktop marquee box) */}
@@ -373,51 +502,160 @@ export default function SceneCanvas({
         />
       )}
 
-      {/* Linha Guia e Indicador Visual SVG (Blender Scale / Grab) */}
-      {(scaleInfo || grabInfo) && (
-        <svg className="absolute inset-0 pointer-events-none z-20 w-full h-full">
-          {(() => {
-            const info = scaleInfo || grabInfo;
-            const strokeColor =
-              info.axisLock === "x"
-                ? "#f87171"
-                : info.axisLock === "y"
-                ? "#4ade80"
-                : info.axisLock === "z"
-                ? "#60a5fa"
-                : "#facc15";
-            return (
-              <>
+      {/* Indicadores Visuais SVG Blender-Style com Suporte a Mouse Wrap Contínuo (Camada Persistente sem Composite Flash) */}
+      <svg
+        className={`absolute inset-0 pointer-events-none z-20 w-full h-full overflow-hidden transition-opacity duration-100 ${
+          scaleInfo || grabInfo ? "opacity-100 visible" : "opacity-0 invisible"
+        }`}
+      >
+        {/* Exclusivo para Escala ('S'): Linha Tracejada do Centro ao Cursor e Ponto Central */}
+        {scaleInfo && (() => {
+          const strokeColor =
+            scaleInfo.axisLock === "x"
+              ? "#f87171"
+              : scaleInfo.axisLock === "y"
+              ? "#4ade80"
+              : scaleInfo.axisLock === "z"
+              ? "#60a5fa"
+              : "#facc15";
+          return (
+            <>
+              {/* Linha Tracejada do Centro ao Cursor */}
+              <line
+                x1={scaleInfo.centerPos.x}
+                y1={scaleInfo.centerPos.y}
+                x2={scaleInfo.mousePos.x}
+                y2={scaleInfo.mousePos.y}
+                stroke={strokeColor}
+                strokeWidth="1.5"
+                strokeDasharray="4 4"
+                opacity="0.85"
+              />
+
+              {/* Marcador do Centro do Modelo (Pivô 3D) */}
+              <circle
+                cx={scaleInfo.centerPos.x}
+                cy={scaleInfo.centerPos.y}
+                r="7"
+                fill="none"
+                stroke={strokeColor}
+                strokeWidth="1"
+                opacity="0.35"
+              />
+              <circle
+                cx={scaleInfo.centerPos.x}
+                cy={scaleInfo.centerPos.y}
+                r="3.5"
+                fill={strokeColor}
+              />
+
+              {/* Cursor Virtual de Escala no Ponto do Mouse com Wrap Cíclico */}
+              <g transform={`translate(${scaleInfo.mousePos.x}, ${scaleInfo.mousePos.y})`}>
+                <circle
+                  r="10"
+                  fill="rgba(0,0,0,0.55)"
+                  stroke="rgba(255,255,255,0.25)"
+                  strokeWidth="1"
+                />
                 <line
-                  x1={info.centerPos.x}
-                  y1={info.centerPos.y}
-                  x2={info.mousePos.x}
-                  y2={info.mousePos.y}
+                  x1="-5.5"
+                  y1="5.5"
+                  x2="5.5"
+                  y2="-5.5"
                   stroke={strokeColor}
                   strokeWidth="1.5"
-                  strokeDasharray="4 4"
-                  opacity="0.85"
+                  strokeLinecap="round"
                 />
-                <circle
-                  cx={info.centerPos.x}
-                  cy={info.centerPos.y}
-                  r="4"
-                  fill={strokeColor}
+                <polyline
+                  points="2,-5.5 5.5,-5.5 5.5,-2"
+                  fill="none"
+                  stroke={strokeColor}
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 />
-              </>
-            );
-          })()}
-        </svg>
-      )}
+                <polyline
+                  points="-2,5.5 -5.5,5.5 -5.5,2"
+                  fill="none"
+                  stroke={strokeColor}
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <circle r="2" fill={strokeColor} />
+              </g>
+            </>
+          );
+        })()}
+
+        {/* Exclusivo para Mover ('G' + X/Y/Z): Cursor de Precisão com Wrap Cíclico (Sem Linha Tracejada) */}
+        {grabInfo && (() => {
+          const strokeColor =
+            grabInfo.axisLock === "x"
+              ? "#f87171"
+              : grabInfo.axisLock === "y"
+              ? "#4ade80"
+              : grabInfo.axisLock === "z"
+              ? "#60a5fa"
+              : "#ffffff";
+          return (
+            <g transform={`translate(${grabInfo.mousePos.x}, ${grabInfo.mousePos.y})`}>
+              <circle
+                r="10"
+                fill="rgba(0,0,0,0.55)"
+                stroke="rgba(255,255,255,0.25)"
+                strokeWidth="1"
+              />
+              <line
+                x1="-8"
+                y1="0"
+                x2="-3.5"
+                y2="0"
+                stroke={strokeColor}
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <line
+                x1="3.5"
+                y1="0"
+                x2="8"
+                y2="0"
+                stroke={strokeColor}
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <line
+                x1="0"
+                y1="-8"
+                x2="0"
+                y2="-3.5"
+                stroke={strokeColor}
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <line
+                x1="0"
+                y1="3.5"
+                x2="0"
+                y2="8"
+                stroke={strokeColor}
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <circle r="2" fill={strokeColor} />
+            </g>
+          );
+        })()}
+      </svg>
 
       <Canvas
         shadows={false}
-        dpr={[1, 1.5]}
+        dpr={[1, 1.35]}
         camera={{
           position: [12, 10, 14],
           fov: 45,
-          near: 0.1,
-          far: 1000,
+          near: 0.15,
+          far: 450,
         }}
         gl={{
           antialias: true,
@@ -485,44 +723,9 @@ export default function SceneCanvas({
               isSelected={activeSelectedIds.includes(item.id)}
               isPrimarySelected={item.id === selectedId}
               isHovered={item.id === hoveredId}
-              onPointerOverItem={(id) => {
-                if (
-                  isCurrentlyTransforming ||
-                  isTransformingRef.current ||
-                  justFinishedTransformRef.current
-                ) {
-                  return;
-                }
-                setHoveredId(id);
-              }}
-              onPointerOutItem={(id) => {
-                if (
-                  isCurrentlyTransforming ||
-                  isTransformingRef.current ||
-                  justFinishedTransformRef.current
-                ) {
-                  return;
-                }
-                setHoveredId((cur) => (cur === id ? null : cur));
-              }}
-              onSelect={(newId, isMulti) => {
-                if (
-                  justFinishedBoxDragRef.current ||
-                  justFinishedTransformRef.current ||
-                  isTransformingRef.current ||
-                  isCurrentlyTransforming
-                ) {
-                  return;
-                }
-                if (
-                  newId !== selectedId &&
-                  selectedItem?.type === "floor" &&
-                  selectedItem?.props?.markingMode
-                ) {
-                  onUpdateProps?.(selectedItem.id, { markingMode: false });
-                }
-                onSelect(newId, isMulti);
-              }}
+              onPointerOverItem={handleItemPointerOver}
+              onPointerOutItem={handleItemPointerOut}
+              onSelect={handleItemSelect}
               onUpdateTransform={onUpdateTransform}
               onUpdateTransforms={onUpdateTransforms}
               onUpdateProps={onUpdateProps}
@@ -542,6 +745,16 @@ export default function SceneCanvas({
               justFinishedTransformRef={justFinishedTransformRef}
               onTransformStart={handleTransformStart}
               onTransformEnd={handleTransformEnd}
+            />
+          ))}
+
+          {/* Borda Amarela em volta de todo o Grupo de Modelos (Hover ou Seleção) */}
+          {activeGroupBoxes.map((grp) => (
+            <GroupHoverBoundingBox
+              key={grp.key}
+              groupItems={grp.items}
+              targetRegistryRef={targetRegistryRef}
+              color="#D0C07E"
             />
           ))}
         </group>

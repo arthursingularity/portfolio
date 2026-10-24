@@ -3,7 +3,9 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { useThree } from "@react-three/fiber";
-import { isModelResizable } from "./LeftBar";
+import { isModelResizable } from "../../models/modelTypes";
+import { getSelectionWorldCenter } from "../../state/transformUtils";
+import { getLastPointerPos } from "../../state/pointerTracker";
 
 /**
  * BlenderScaleModal (Modificar Tamanho S - Blender Style)
@@ -46,6 +48,8 @@ export default function BlenderScaleModal({
     initialData: {},
     currentFactor: 1.0,
     pivot3D: new THREE.Vector3(),
+    virtualMouse: { x: 0, y: 0 },
+    lastClientPos: null,
     selectedItem,
     selectedItems,
   });
@@ -113,26 +117,26 @@ export default function BlenderScaleModal({
           orbitControlsRef.current.enabled = true;
         }
         document.body.style.cursor = "default";
+        if (document.pointerLockElement) {
+          document.exitPointerLock?.();
+        }
         callbacksRef.current.onScaleInfoChange?.(null);
       }
       return;
     }
 
-    // Calcula o pivô 3D (média das posições dos itens selecionados)
-    const pivot = new THREE.Vector3();
-    activeTargets.forEach((it) => {
-      const p = it.position || [0, 0, 0];
-      pivot.add(new THREE.Vector3(p[0], p[1], p[2]));
-    });
-    pivot.divideScalar(activeTargets.length);
+    // Calcula o pivô 3D no centro geométrico exato dos modelos selecionados
+    const pivot = getSelectionWorldCenter(activeTargets, targetRegistryRef?.current);
     stateRef.current.pivot3D = pivot;
 
-    // Projeta o pivô 3D na tela 2D
+    // Projeta o pivô 3D na tela 2D a partir do centro exato do modelo
     camera.updateMatrixWorld();
     const proj = pivot.clone().project(camera);
     const rect = gl.domElement.getBoundingClientRect();
-    const centerScreenX = ((proj.x + 1) / 2) * rect.width + rect.left;
-    const centerScreenY = ((-proj.y + 1) / 2) * rect.height + rect.top;
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    const centerScreenX = ((proj.x + 1) / 2) * w;
+    const centerScreenY = ((-proj.y + 1) / 2) * h;
     stateRef.current.centerScreen = { x: centerScreenX, y: centerScreenY };
 
     // Guarda os estados iniciais de escala, posição e propriedades métricas
@@ -153,8 +157,28 @@ export default function BlenderScaleModal({
     });
     stateRef.current.initialData = initMap;
 
-    stateRef.current.initialDist = 100;
-    stateRef.current.initialMouseCaptured = false;
+    const pointer = getLastPointerPos();
+    let initialCanvasMouseX = centerScreenX + 80;
+    let initialCanvasMouseY = centerScreenY;
+
+    if (pointer.clientX !== null && pointer.clientY !== null) {
+      initialCanvasMouseX = pointer.clientX - rect.left;
+      initialCanvasMouseY = pointer.clientY - rect.top;
+    }
+
+    const distFromCenter = Math.hypot(
+      initialCanvasMouseX - centerScreenX,
+      initialCanvasMouseY - centerScreenY
+    );
+    const initialDist = Math.max(30, distFromCenter);
+
+    stateRef.current.virtualMouse = { x: initialCanvasMouseX, y: initialCanvasMouseY };
+    stateRef.current.lastClientPos = {
+      x: pointer.clientX ?? (rect.left + initialCanvasMouseX),
+      y: pointer.clientY ?? (rect.top + initialCanvasMouseY),
+    };
+    stateRef.current.initialDist = initialDist;
+    stateRef.current.initialMouseCaptured = true;
     stateRef.current.isScaling = true;
     stateRef.current.axisLock = axisLock || null;
     stateRef.current.currentFactor = 1.0;
@@ -165,12 +189,23 @@ export default function BlenderScaleModal({
     }
     document.body.style.cursor = "crosshair";
 
+    // Tenta solicitar PointerLock estilo Blender para movimento infinito sem colisão de tela
+    try {
+      if (gl.domElement && !document.pointerLockElement) {
+        const p = gl.domElement.requestPointerLock?.();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      }
+    } catch (e) {}
+
     callbacksRef.current.onTransformStart?.(activeTargets[0]?.id);
+
+    const wrappedX = ((initialCanvasMouseX % w) + w) % w;
+    const wrappedY = ((initialCanvasMouseY % h) + h) % h;
 
     callbacksRef.current.onScaleInfoChange?.({
       factor: 1.0,
       axisLock: axisLock || null,
-      mousePos: { x: centerScreenX + 60, y: centerScreenY },
+      mousePos: { x: wrappedX, y: wrappedY },
       centerPos: { x: centerScreenX, y: centerScreenY },
       pivot3D: pivot,
     });
@@ -359,6 +394,9 @@ export default function BlenderScaleModal({
     if (orbitControlsRef?.current) {
       orbitControlsRef.current.enabled = true;
     }
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
     document.body.style.cursor = "default";
     const finishedId = activeTargets[0]?.id;
     stateRef.current.isScaling = false;
@@ -387,14 +425,16 @@ export default function BlenderScaleModal({
     activeTargets.forEach((it) => {
       const node = targetRegistryRef?.current?.[it.id];
       const init = s.initialData[it.id];
-      if (node && init) {
-        node.scale.set(...init.scale);
-        node.position.set(...init.position);
-      }
+      if (!node || !init) return;
+      node.scale.set(...init.scale);
+      node.position.set(...init.position);
     });
 
     if (orbitControlsRef?.current) {
       orbitControlsRef.current.enabled = true;
+    }
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
     }
     document.body.style.cursor = "default";
     const finishedId = activeTargets[0]?.id;
@@ -410,17 +450,54 @@ export default function BlenderScaleModal({
       const s = stateRef.current;
       if (!s.isScaling) return;
 
+      camera.updateMatrixWorld();
+      const proj = s.pivot3D.clone().project(camera);
+      const rect = gl.domElement.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
+
+      s.centerScreen = {
+        x: ((proj.x + 1) / 2) * w,
+        y: ((-proj.y + 1) / 2) * h,
+      };
+
+      // Cálculo contínuo com suporte a PointerLock e delta de mouse
+      let dx = 0;
+      let dy = 0;
+      const isLocked = Boolean(document.pointerLockElement);
+      if (isLocked && typeof e.movementX === "number") {
+        dx = e.movementX;
+        dy = e.movementY;
+      } else {
+        if (s.lastClientPos) {
+          dx = e.clientX - s.lastClientPos.x;
+          dy = e.clientY - s.lastClientPos.y;
+        } else {
+          s.virtualMouse.x = e.clientX - rect.left;
+          s.virtualMouse.y = e.clientY - rect.top;
+        }
+      }
+      s.lastClientPos = { x: e.clientX, y: e.clientY };
+
+      s.virtualMouse.x += dx;
+      s.virtualMouse.y += dy;
+
+      // Wrap cíclico contínuo estilo Blender nos limites da Seção 1 (Canvas)
+      const wrappedX = ((s.virtualMouse.x % w) + w) % w;
+      const wrappedY = ((s.virtualMouse.y % h) + h) % h;
+
       if (!s.initialMouseCaptured) {
         s.initialMouseCaptured = true;
         s.initialDist = Math.max(
           40,
-          Math.hypot(e.clientX - s.centerScreen.x, e.clientY - s.centerScreen.y)
+          Math.hypot(s.virtualMouse.x - s.centerScreen.x, s.virtualMouse.y - s.centerScreen.y)
         );
       }
 
+      // Distância acumulada ilimitada para escala infinita sem barreira de tela
       const currentDist = Math.hypot(
-        e.clientX - s.centerScreen.x,
-        e.clientY - s.centerScreen.y
+        s.virtualMouse.x - s.centerScreen.x,
+        s.virtualMouse.y - s.centerScreen.y
       );
 
       let rawFactor = currentDist / Math.max(30, s.initialDist);
@@ -438,7 +515,7 @@ export default function BlenderScaleModal({
       callbacksRef.current.onScaleInfoChange?.({
         factor,
         axisLock: s.axisLock,
-        mousePos: { x: e.clientX, y: e.clientY },
+        mousePos: { x: wrappedX, y: wrappedY },
         centerPos: s.centerScreen,
         pivot3D: s.pivot3D,
       });
@@ -479,18 +556,23 @@ export default function BlenderScaleModal({
       const s = stateRef.current;
       if (!s.isScaling) return;
 
+      const rect = gl.domElement.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
+      const wrappedX = ((s.virtualMouse.x % w) + w) % w;
+      const wrappedY = ((s.virtualMouse.y % h) + h) % h;
+
       if (e.key === "x" || e.key === "X") {
         e.preventDefault();
         e.stopPropagation();
         const next = s.axisLock === "x" ? null : "x";
         s.axisLock = next;
-        s.initialMouseCaptured = false;
         callbacksRef.current.setAxisLock?.(next);
         applyScale(s.currentFactor, next);
         callbacksRef.current.onScaleInfoChange?.({
           factor: s.currentFactor,
           axisLock: next,
-          mousePos: { x: s.centerScreen.x, y: s.centerScreen.y },
+          mousePos: { x: wrappedX, y: wrappedY },
           centerPos: s.centerScreen,
           pivot3D: s.pivot3D,
         });
@@ -499,13 +581,12 @@ export default function BlenderScaleModal({
         e.stopPropagation();
         const next = s.axisLock === "y" ? null : "y";
         s.axisLock = next;
-        s.initialMouseCaptured = false;
         callbacksRef.current.setAxisLock?.(next);
         applyScale(s.currentFactor, next);
         callbacksRef.current.onScaleInfoChange?.({
           factor: s.currentFactor,
           axisLock: next,
-          mousePos: { x: s.centerScreen.x, y: s.centerScreen.y },
+          mousePos: { x: wrappedX, y: wrappedY },
           centerPos: s.centerScreen,
           pivot3D: s.pivot3D,
         });
@@ -514,13 +595,12 @@ export default function BlenderScaleModal({
         e.stopPropagation();
         const next = s.axisLock === "z" ? null : "z";
         s.axisLock = next;
-        s.initialMouseCaptured = false;
         callbacksRef.current.setAxisLock?.(next);
         applyScale(s.currentFactor, next);
         callbacksRef.current.onScaleInfoChange?.({
           factor: s.currentFactor,
           axisLock: next,
-          mousePos: { x: s.centerScreen.x, y: s.centerScreen.y },
+          mousePos: { x: wrappedX, y: wrappedY },
           centerPos: s.centerScreen,
           pivot3D: s.pivot3D,
         });

@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import * as THREE from "three";
 import { Icon } from "@iconify/react";
-import { getModelLocalCenter, getSelectionWorldCenter } from "./transformUtils";
+import { getModelLocalCenter, getSelectionWorldCenter } from "../../state/transformUtils";
 
 /**
  * TransformPopup - Manipulador Fixo de Posição e Rotação

@@ -65,15 +65,9 @@ const TRANSFORM_TOOLS = [
   },
 ];
 
-/* ─── Modelos que Permitem Modificar Tamanho ─── */
-export const RESIZABLE_TYPES = ["wall", "bar", "floor", "joined", "cube"];
-
-export function isModelResizable(item) {
-  if (!item) return false;
-  const type = typeof item === "string" ? item : item.type;
-  if (!type) return false;
-  return RESIZABLE_TYPES.includes(type);
-}
+/* ─── Modelos que Permitem Modificar Tamanho (delegado para modelTypes) ─── */
+import { RESIZABLE_TYPES, isModelResizable } from "../models/modelTypes";
+export { RESIZABLE_TYPES, isModelResizable };
 
 /* ─── Helpers Visuais ─── */
 const getToolbarBtnClass = (isActive) =>
@@ -166,6 +160,8 @@ export default function LeftBar({
   selectedItems = [],
   onJoinModels,
   onDelete,
+  onUndo,
+  onRedo,
 }) {
   const [internalIsOpen, setInternalIsOpen] = useState(false);
   const triggerRef = useRef(null);
@@ -300,6 +296,24 @@ export default function LeftBar({
 
         <button
           type="button"
+          onClick={() => onUndo?.()}
+          title="Desfazer (Ctrl + Z)"
+          className={getToolbarBtnClass(false)}
+        >
+          <Icon icon="akar-icons:arrow-back" className="text-[19px]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onRedo?.()}
+          title="Refazer (Ctrl + Shift + Z)"
+          className={getToolbarBtnClass(false)}
+        >
+          <Icon icon="akar-icons:arrow-forward" className="text-[19px]" />
+        </button>
+
+        <button
+          type="button"
           disabled={!canDelete}
           onClick={() => {
             if (canDelete) {
@@ -315,6 +329,7 @@ export default function LeftBar({
         >
           <Icon icon="carbon:trash-can" className="text-[19px]" />
         </button>
+
       </div>
 
       {/* Grupo: Resetar Câmera */}

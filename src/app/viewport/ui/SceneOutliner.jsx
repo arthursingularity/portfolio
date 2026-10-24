@@ -702,36 +702,6 @@ export default function TreeFolderSection({
                 </span>
               )}
             </div>
-
-            {/* Ações rápidas de Salvar e Importar na raiz do projeto .glb */}
-            <div className="flex items-center gap-0.5">
-              {onImportProject && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onImportProject();
-                  }}
-                  className="p-1 rounded hover:bg-white/20 text-white/50 hover:text-white cursor-pointer"
-                  title="Importar projeto (.glb)"
-                >
-                  <Icon icon="carbon:upload" className="text-[13px]" />
-                </button>
-              )}
-              {onSave && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSave();
-                  }}
-                  className="p-1 rounded hover:bg-white/20 text-white/50 hover:text-white cursor-pointer"
-                  title="Salvar projeto (.glb com configurações)"
-                >
-                  <Icon icon="carbon:download" className="text-[13px]" />
-                </button>
-              )}
-            </div>
           </div>
 
           {/* Items Tree */}

@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from "react"
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { TransformControls } from "@react-three/drei";
-import { getSelectionWorldCenter } from "./transformUtils";
+import { getSelectionWorldCenter } from "../../state/transformUtils";
 
 /**
  * SelectionGizmo - Manipulador 3D centralizado para seleção única e múltipla
@@ -133,18 +133,33 @@ export default function SelectionGizmo({
     return true;
   }, []);
 
-  // Update pivot position to exact selection center on every frame when not actively dragging
+  const lastCenterCheckRef = useRef({ version: -1, center: new THREE.Vector3() });
+
+  // Update pivot position to exact selection center when models move or transform
   useFrame(() => {
     if (isDraggingRef.current || !pivotRef.current || effectiveGroupItems.length === 0) {
       return;
     }
-    const center = getSelectionWorldCenter(effectiveGroupItems, targetRegistryRef?.current);
-    if (pivotRef.current.position.distanceToSquared(center) > 0.00001) {
+
+    let sumPos = 0;
+    const registry = targetRegistryRef?.current;
+    for (let i = 0; i < effectiveGroupItems.length; i++) {
+      const node = registry?.[effectiveGroupItems[i].id];
+      if (node) {
+        sumPos += node.position.x + node.position.y + node.position.z + node.scale.x;
+      }
+    }
+
+    if (Math.abs(sumPos - lastCenterCheckRef.current.version) > 0.0001) {
+      lastCenterCheckRef.current.version = sumPos;
+      const center = getSelectionWorldCenter(effectiveGroupItems, registry);
+      lastCenterCheckRef.current.center.copy(center);
       pivotRef.current.position.copy(center);
       if (controlsRef.current) {
         controlsRef.current.updateMatrixWorld();
       }
     }
+
     if (!controlsRef.current?.dragging) {
       pivotRef.current.rotation.set(0, 0, 0);
     }

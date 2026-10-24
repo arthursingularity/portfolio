@@ -167,7 +167,6 @@ export async function saveSectorGlb({
   return result;
 }
 
-
 /**
  * Imports project from a binary GLB file, extracting embedded Sector Studio configuration.
  */

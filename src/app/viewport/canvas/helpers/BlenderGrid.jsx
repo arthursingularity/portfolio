@@ -30,6 +30,9 @@ function BlenderUnifiedGrid({
       transparent: true,
       depthTest: true,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1.0,
+      polygonOffsetUnits: -4.0,
       side: THREE.DoubleSide,
       extensions: {
         derivatives: true,
@@ -58,10 +61,11 @@ function BlenderUnifiedGrid({
         uniform float fadeDistance;
 
         void main() {
-          vLocalPosition = position.xzy * (1.0 + fadeDistance);
-          vWorldPosition = modelMatrix * vec4(vLocalPosition, 1.0);
-          vWorldPosition.xyz += (worldCamProjPosition - worldPlanePosition);
-          vLocalPosition = (inverse(modelMatrix) * vWorldPosition).xyz;
+          vec3 pos = position.xzy * (1.0 + fadeDistance);
+          vec3 offset = worldCamProjPosition - worldPlanePosition;
+          vWorldPosition = modelMatrix * vec4(pos, 1.0);
+          vWorldPosition.xyz += offset;
+          vLocalPosition = pos + offset;
 
           gl_Position = projectionMatrix * viewMatrix * vWorldPosition;
         }
@@ -83,11 +87,20 @@ function BlenderUnifiedGrid({
         uniform float fadeDistance;
         uniform float fadeStrength;
 
+        // Antialiased grid com LOD analítico para eliminação de moiré e tremulação
         float getGrid(float size, float thickness) {
-          vec2 r = vLocalPosition.xz / size;
-          vec2 grid = abs(fract(r - 0.5) - 0.5) / fwidth(r);
-          float line = min(grid.x, grid.y) + 1.0 - thickness;
-          return 1.0 - min(line, 1.0);
+          vec2 coord = vLocalPosition.xz / size;
+          vec2 fw = fwidth(coord);
+          
+          // Suavização analítica de linha via smoothstep contínuo
+          vec2 g = abs(fract(coord - 0.5) - 0.5);
+          vec2 line = 1.0 - smoothstep(vec2(0.0), fw * max(1.0, thickness * 1.5), g);
+          float grid = max(line.x, line.y);
+          
+          // LOD Fade: dissolve suavemente quando a densidade excede a resolução de pixel da tela
+          float maxFw = max(fw.x, fw.y);
+          float lodFade = 1.0 - smoothstep(0.15, 0.75, maxFw);
+          return grid * lodFade;
         }
 
         void main() {
@@ -98,29 +111,29 @@ function BlenderUnifiedGrid({
           // 2. Axis lines with sub-pixel antialiasing (Red X on z=0, Green Z on x=0)
           float fz = fwidth(vLocalPosition.z);
           float distZ = abs(vLocalPosition.z);
-          float axisX = 1.0 - smoothstep(axisThickness * fz * 0.2, axisThickness * fz * 0.9, distZ);
+          float axisX = 1.0 - smoothstep(0.0, max(0.001, fz * axisThickness * 1.6), distZ);
 
           float fx = fwidth(vLocalPosition.x);
           float distX = abs(vLocalPosition.x);
-          float axisZ = 1.0 - smoothstep(axisThickness * fx * 0.2, axisThickness * fx * 0.9, distX);
+          float axisZ = 1.0 - smoothstep(0.0, max(0.001, fx * axisThickness * 1.6), distX);
 
           float gridTotal = g1 + g2;
           float axisTotal = max(axisX, axisZ);
-          if (gridTotal <= 0.001 && axisTotal <= 0.001) discard;
+          if (gridTotal <= 0.0005 && axisTotal <= 0.0005) discard;
 
-          // 3. Distance fade (Névoa)
+          // 3. Distance fade (Névoa suave)
           float dist = distance(worldCamProjPosition, vWorldPosition.xyz);
           float d = clamp(1.0 - (dist / fadeDistance), 0.0, 1.0);
           float fade = pow(d, fadeStrength);
 
-          if (fade <= 0.001) discard;
+          if (fade <= 0.0005) discard;
 
           // 4. Color blending
           vec3 color = mix(cellColor, sectionColor, min(1.0, sectionThickness * g2));
           float alpha = gridTotal * fade;
-          alpha = mix(0.75 * alpha, alpha, g2);
+          alpha = mix(0.65 * alpha, alpha, g2);
 
-          // If on axis line, smoothly blend vibrant Red/Green over grid
+          // Eixos vibrantes (Vermelho X, Verde Z)
           if (axisTotal > 0.001) {
             vec3 axisColor = axisX > axisZ ? xAxisColor : zAxisColor;
             if (axisX > 0.0 && axisZ > 0.0) {

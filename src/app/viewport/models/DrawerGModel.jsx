@@ -98,6 +98,8 @@ function getDrawerGeometries(customDivDims = {}) {
   const Hf = H * 0.42;                          // Frente acompanha proporcionalmente a altura total
   const bottomCurveH = H * 0.30;                // Início da curva inferior
   const bottomCurveZ = D * 0.16;                // Recuo inferior em Z
+  const innerW = W - t * 2;
+  const div3XOffset = (innerW + divThick) / 6;  // Offset em X para 2 divisórias longitudinais (3 vagas iguais)
 
   // ─── DIMENSÕES DA GAIOLA ───
   const barSize = cfg.barSize || 0.012;         // Espessura das barras (12mm)
@@ -158,7 +160,6 @@ function getDrawerGeometries(customDivDims = {}) {
 
   // ── 3. Frente e Fundo Curvado ──
   const shapeFront = new THREE.Shape();
-  const innerW = W - t * 2;
 
   shapeFront.moveTo(Z(zFront), Hf);
   shapeFront.lineTo(Z(zFront), bottomCurveH);
@@ -368,6 +369,7 @@ function getDrawerGeometries(customDivDims = {}) {
     basePlateGeo,
     dividerLongGeo,
     dividerTransGeo,
+    div3XOffset,
     barSize,
     cageH,
     plateThickness,
@@ -393,11 +395,41 @@ export default function DrawerGModel({
   plateColor = "#DBDBDB", // Placa do teto e da base
   wireframe = false,
   dividers = 0,
+  dividerType,            // "2_vagas" | "3_vagas" | "cross" | "none"
+  compartments,           // Array com especificações das vagas
   dividerDimensions,      // Opcional: override de dimensões das divisórias
 }) {
   const isIndividualTier = tierIndex !== undefined;
   const numDrawers = Math.min(5, Math.max(1, Number(quantity ?? levels) || 5));
   const numDividers = Number(dividers) || 0;
+  const numComps = Array.isArray(compartments) ? compartments.length : 0;
+
+  // Determina o layout das divisórias a renderizar:
+  // - "cross": 1 longitudinal + 1 transversal no centro (4 vagas)
+  // - "3_vagas": 2 longitudinais paralelas em [-div3XOffset, +div3XOffset] (3 vagas)
+  // - "1_div": 1 longitudinal no centro (2 vagas)
+  // - "none": nenhuma divisória
+  let layoutMode = "none";
+  if (dividerType === "cross" || dividerType === "4_vagas" || numComps === 4) {
+    layoutMode = "cross";
+  } else if (
+    dividerType === "3_vagas" ||
+    dividerType === "2_long" ||
+    numComps === 3 ||
+    (numDividers === 2 && dividerType !== "cross" && numComps !== 4) ||
+    numDividers === 3
+  ) {
+    layoutMode = "3_vagas";
+  } else if (
+    numDividers === 1 ||
+    numComps === 2 ||
+    dividerType === "1_div" ||
+    dividerType === "2_vagas"
+  ) {
+    layoutMode = "1_div";
+  } else if (numDividers > 0) {
+    layoutMode = "1_div";
+  }
 
   // ─── TODA CONFIGURAÇÃO DE TAMANHO VEM EXCLUSIVAMENTE DE DRAWER_G_CONFIG ───
   const cfg = DRAWER_G_CONFIG;
@@ -491,8 +523,9 @@ export default function DrawerGModel({
               material={materials.drawer}
             />
 
-            {/* Divisória 1 de Madeira (Longitudinal) */}
-            {numDividers >= 1 && geos.dividerLongGeo && (
+            {/* ─── Divisórias Internas de Madeira ─── */}
+            {/* 1 Divisória Longitudinal Central (2 Vagas) */}
+            {layoutMode === "1_div" && geos.dividerLongGeo && (
               <mesh
                 geometry={geos.dividerLongGeo}
                 position={[0, Yi + geos.barSize, 0]}
@@ -500,13 +533,40 @@ export default function DrawerGModel({
               />
             )}
 
-            {/* Divisória 2 de Madeira (Transversal) */}
-            {numDividers >= 2 && geos.dividerTransGeo && (
-              <mesh
-                geometry={geos.dividerTransGeo}
-                position={[0, Yi + geos.barSize, 0]}
-                material={materials.woodDivider}
-              />
+            {/* 2 Divisórias Longitudinais Paralelas (3 Vagas) */}
+            {layoutMode === "3_vagas" && geos.dividerLongGeo && (
+              <>
+                <mesh
+                  geometry={geos.dividerLongGeo}
+                  position={[-geos.div3XOffset, Yi + geos.barSize, 0]}
+                  material={materials.woodDivider}
+                />
+                <mesh
+                  geometry={geos.dividerLongGeo}
+                  position={[geos.div3XOffset, Yi + geos.barSize, 0]}
+                  material={materials.woodDivider}
+                />
+              </>
+            )}
+
+            {/* 2 Divisórias em Cruz (Longitudinal + Transversal - 4 Vagas) */}
+            {layoutMode === "cross" && (
+              <>
+                {geos.dividerLongGeo && (
+                  <mesh
+                    geometry={geos.dividerLongGeo}
+                    position={[0, Yi + geos.barSize, 0]}
+                    material={materials.woodDivider}
+                  />
+                )}
+                {geos.dividerTransGeo && (
+                  <mesh
+                    geometry={geos.dividerTransGeo}
+                    position={[0, Yi + geos.barSize, 0]}
+                    material={materials.woodDivider}
+                  />
+                )}
+              </>
             )}
 
             {/* 2. Gaiola estrutural completa (4 colunas + 4 travessas) em 1 único draw call */}

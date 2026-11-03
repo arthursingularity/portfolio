@@ -54,26 +54,49 @@ export default function ModelProperties({
   const [prevItemId, setPrevItemId] = useState(item?.id);
   const [prevItemName, setPrevItemName] = useState(item?.name);
 
+  const getDrawerActiveOption = (targetItem) => {
+    if (!targetItem || targetItem.type !== "drawer_g") return "0";
+    const props = targetItem.props || {};
+    const numComps = Array.isArray(props.compartments) ? props.compartments.length : 0;
+    const dType = props.dividerType;
+    const divs = Number(props.dividers);
+
+    if (dType === "cross" || dType === "4_vagas" || numComps === 4) return "cross";
+    if (dType === "3_vagas" || dType === "2_long" || numComps === 3) return "2_long";
+    if (dType === "2_vagas" || dType === "1_div" || numComps === 2 || divs === 1) return "1";
+    if (divs === 2 && numComps === 0) return "2_long";
+    if (divs === 0 || numComps === 0) return "0";
+    return "0";
+  };
+
+  const currentDrawerOption = useMemo(() => {
+    return getDrawerActiveOption(item);
+  }, [item]);
+
   if (item?.id !== prevItemId || (item?.name && item.name !== prevItemName && localName === prevItemName)) {
     setPrevItemId(item?.id);
     setPrevItemName(item?.name);
     setLocalName(item?.name || "");
     if (item?.type === "drawer_g") {
+      const activeOpt = getDrawerActiveOption(item);
+      const initialQty = activeOpt === "2_long" || activeOpt === "cross" ? 2 : activeOpt === "1" ? 1 : 0;
       setDrawerDividersInput(
-        item.props?.dividers !== undefined ? item.props.dividers : 1
+        item.props?.dividers !== undefined ? item.props.dividers : initialQty
       );
     }
   }
 
-  const handleGenerateDividers = () => {
+  const handleApplyDrawerDividerOption = (optionKey) => {
     if (!item || item.type !== "drawer_g") return;
-    const rawVal = drawerDividersInput === "" ? 0 : parseInt(drawerDividersInput, 10);
-    const qty = isNaN(rawVal) ? 0 : Math.min(2, Math.max(0, rawVal));
-
     const currentComps = item.props?.compartments || [];
 
     let newCompartments = [];
-    if (qty === 1) {
+    let qty = 0;
+    let dividerType = "none";
+
+    if (optionKey === "1") {
+      qty = 1;
+      dividerType = "2_vagas";
       newCompartments = [
         {
           id: 1,
@@ -88,7 +111,32 @@ export default function ModelProperties({
           name: currentComps[1]?.name || "D2",
         },
       ];
-    } else if (qty === 2) {
+    } else if (optionKey === "2_long" || optionKey === "3_vagas" || optionKey === "2") {
+      qty = 2;
+      dividerType = "3_vagas";
+      newCompartments = [
+        {
+          id: 1,
+          key: "esq",
+          label: "ESQUERDA",
+          name: currentComps[0]?.name || "D1",
+        },
+        {
+          id: 2,
+          key: "centro",
+          label: "CENTRO",
+          name: currentComps[1]?.name || "D2",
+        },
+        {
+          id: 3,
+          key: "dir",
+          label: "DIREITA",
+          name: currentComps[2]?.name || "D3",
+        },
+      ];
+    } else if (optionKey === "cross" || optionKey === "4_vagas" || optionKey === "4") {
+      qty = 2;
+      dividerType = "cross";
       newCompartments = [
         {
           id: 1,
@@ -116,13 +164,36 @@ export default function ModelProperties({
         },
       ];
     } else {
+      qty = 0;
+      dividerType = "none";
       newCompartments = [];
     }
 
+    setDrawerDividersInput(qty);
     onUpdateProps(item.id, {
       dividers: qty,
+      dividerType,
       compartments: newCompartments,
     });
+  };
+
+  const handleGenerateDividers = () => {
+    if (!item || item.type !== "drawer_g") return;
+    const rawVal = drawerDividersInput === "" ? 0 : parseInt(drawerDividersInput, 10);
+    const num = isNaN(rawVal) ? 0 : Math.max(0, rawVal);
+
+    if (num === 1) {
+      handleApplyDrawerDividerOption("1");
+    } else if (num === 2) {
+      // Conforme solicitado: 2 divisórias geram 3 vagas longitudinais
+      handleApplyDrawerDividerOption("2_long");
+    } else if (num >= 4) {
+      handleApplyDrawerDividerOption("cross");
+    } else if (num === 0) {
+      handleApplyDrawerDividerOption("0");
+    } else {
+      handleApplyDrawerDividerOption("2_long");
+    }
   };
 
   const handleUpdateCompartmentName = (index, newName) => {
@@ -1560,76 +1631,40 @@ export default function ModelProperties({
 
             {/* ─── Divisórias & Compartimentos da Gaveta ─── */}
             <div className="flex flex-col gap-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] text-neutral-400 font-medium">
-                  Divisórias da Gaveta
+              <div className="flex items-center justify-between text-[12px] text-neutral-400 font-medium">
+                <span>
+                    Número de Vagas
+                </span>
+                <span>
+                    C/ Divisória
                 </span>
               </div>
 
-              {/* Input de Quantidade + Botão Gerar */}
-              <div className="flex items-center gap-2">
-                <div className="flex-1 flex items-center bg-[#121214] border border-white/[0.08] focus-within:border-white/25 rounded px-2 h-[28px]">
-                  <span className="text-[11px] text-neutral-400 shrink-0">
-                    Qtd (1 ou 2):
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    max="2"
-                    step="1"
-                    value={drawerDividersInput}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      if (raw === "") {
-                        setDrawerDividersInput("");
-                        return;
-                      }
-                      const val = parseInt(raw, 10);
-                      if (!isNaN(val)) {
-                        setDrawerDividersInput(Math.min(2, Math.max(0, val)));
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        handleGenerateDividers();
-                      }
-                    }}
-                    placeholder="1 ou 2"
-                    className="w-full bg-transparent text-white outline-none font-mono text-xs text-right [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleGenerateDividers}
-                  className="bg-primary-300 buttonHover text-black font-mnedium text-xs px-3 h-[28px] rounded shrink-0 cursor-pointer flex items-center gap-1 shadow-sm"
-                  title="Gerar divisórias de madeira e compartimentos"
-                >
-                  <span>Dividir</span>
-                </button>
-              </div>
-
-              {/* Botões rápidos de seleção 0, 1 ou 2 */}
-              <div className="flex items-center gap-1">
+              {/* Botões Rápidos de Seleção das Opções */}
+              <div className="grid grid-cols-2 gap-1.5">
                 {[
-                  { qty: 0, label: "0 (Nenhuma)" },
-                  { qty: 1, label: "1 (2 vagas)" },
-                  { qty: 2, label: "2 (4 vagas)" },
-                ].map((opt) => (
-                  <button
-                    key={opt.qty}
-                    type="button"
-                    onClick={() => {
-                      setDrawerDividersInput(opt.qty);
-                    }}
-                    className={`flex-1 py-1 rounded border text-[10px] font-mono cursor-pointer ${Number(drawerDividersInput) === opt.qty
-                      ? "bg-white/[0.12] border-white/40 text-white font-medium"
-                      : "bg-[#121214] border-white/[0.06] text-white/50 hover:text-white/80"
+                  { key: "0", label: "1 Vaga", desc: "Sem divisórias" },
+                  { key: "1", label: "2 Vagas", desc: "Longitudinal centro" },
+                  { key: "2_long", label: "3 Vagas", desc: "2 longitudinais paralelas" },
+                  { key: "cross", label: "4 Vagas", desc: "Cruzada (long. + transv.)" },
+                ].map((opt) => {
+                  const isSelected = currentDrawerOption === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => handleApplyDrawerDividerOption(opt.key)}
+                      className={`flex flex-col items-center justify-center py-1.5 px-2 rounded border cursor-pointer transition-colors ${
+                        isSelected
+                          ? "bg-white text-black border-white font-medium shadow-xs"
+                          : "bg-[#121214] border-white/[0.08] text-white/70 hover:text-white hover:border-white/25 hover:bg-white/[0.04]"
                       }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                      title={`${opt.label} - ${opt.desc}`}
+                    >
+                      <span className="text-[11px] font-mono leading-tight">{opt.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

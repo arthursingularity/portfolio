@@ -10,6 +10,12 @@ nextjs-portal {
 }
 
 :root {
+  /* ── Font Family System (IBM Plex Sans & IBM Plex Mono) ── */
+  --font-ibm-plex-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-ibm-plex-mono: "IBM Plex Mono", monospace;
+  --font-geist-sans: var(--font-ibm-plex-sans);
+  --font-geist-mono: var(--font-ibm-plex-mono);
+
   /* ── Blue / Dark Palette ── */
   --primary-50: #e6f4ff;
   --primary-100: #b3dfff;
@@ -57,8 +63,8 @@ nextjs-portal {
 @theme inline {
   --color-background: var(--bg-primary);
   --color-foreground: var(--text-primary);
-  --: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-ibm-plex-sans);
+  --font-mono: var(--font-ibm-plex-mono);
 
   /* Custom colors */
   --color-primary-50: var(--primary-50);
@@ -100,7 +106,7 @@ nextjs-portal {
 body {
   background: var(--bg-primary);
   color: var(--text-primary);
-  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  font-family: var(--font-ibm-plex-sans), "IBM Plex Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
 /* ── Smooth Scroll ── */
@@ -272,4 +278,3 @@ section + section::before {
     transform: translateY(0);
   }
 }
-

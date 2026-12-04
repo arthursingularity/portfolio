@@ -189,6 +189,239 @@ export function syncRackItemsInList(list, rackId, projectName = "33") {
   return [...baseList, ...syncedPallets];
 }
 
+/**
+ * Expande uma lista de IDs selecionados para incluir grupos inteiros (Prateleira G, Trilhos)
+ * e racks + seus pallets acoplados, garantindo que copiar/duplicar uma gaveta copie a prateleira toda.
+ */
+function expandSelectionForClone(rawIds, allItems) {
+  if (!Array.isArray(rawIds) || rawIds.length === 0) return [];
+  const groupIds = new Set();
+  const multipliedParentIds = new Set();
+  const rackIds = new Set();
+
+  rawIds.forEach((tid) => {
+    const it = allItems.find((x) => x.id === tid);
+    if (!it) return;
+    const gid = it.groupId || it.props?.groupId;
+    if (gid) groupIds.add(gid);
+    if (!isItemMovementLocked(it) && (it.isMultiplied || it.props?.isMultiplied)) {
+      const pid = it.parentFolderId || it.props?.parentFolderId;
+      if (pid) multipliedParentIds.add(pid);
+    }
+    if (it.type === "rack") rackIds.add(it.id);
+  });
+
+  let expandedIds = rawIds.filter((tid) => {
+    const it = allItems.find((x) => x.id === tid);
+    if (!it) return false;
+    if (isItemMovementLocked(it)) {
+      return rackIds.has(it.rackId || it.props?.rackId);
+    }
+    return true;
+  });
+
+  if (expandedIds.length === 0) return [];
+
+  if (groupIds.size > 0 || multipliedParentIds.size > 0 || rackIds.size > 0) {
+    const extraIds = allItems
+      .filter((it) => {
+        const gid = it.groupId || it.props?.groupId;
+        const pid = it.parentFolderId || it.props?.parentFolderId;
+        const rid = it.rackId || it.props?.rackId;
+        const matchGroup = gid && groupIds.has(gid);
+        const matchParent =
+          pid &&
+          multipliedParentIds.has(pid) &&
+          !isItemMovementLocked(it);
+        const matchRack = rid && rackIds.has(rid);
+        return matchGroup || matchParent || matchRack;
+      })
+      .map((it) => it.id);
+    expandedIds = [...new Set([...expandedIds, ...extraIds])];
+  }
+
+  return expandedIds;
+}
+
+/**
+ * Clona itens criando groupId, folderId, rackId e parentFolderId/parentFolderName totalmente novos,
+ * garantindo que copiar/duplicar uma Prateleira G ou Trilho gere um conjunto 100% unico e independente.
+ */
+export function cloneItemsWithFreshGroups(sourceList, existingItems = [], projectName = "33") {
+  if (!Array.isArray(sourceList) || sourceList.length === 0) {
+    return { newItems: [], newIds: [] };
+  }
+
+  const timestamp = Date.now();
+  const newItems = [];
+  const newIds = [];
+  const groupMap = {};
+  const rackMap = {};
+  const parentFolderMap = {};
+
+  const usedParentNames = new Set(
+    (existingItems || [])
+      .map((it) =>
+        String(it.parentFolderName || it.props?.parentFolderName || "")
+          .trim()
+          .toUpperCase()
+      )
+      .filter(Boolean)
+  );
+
+  const allocateParentFolderName = (oldName, itemType) => {
+    const raw = String(oldName || "").trim();
+    if (itemType === "drawer_g" || /^PRATELEIRA\s+G\s+\d+/i.test(raw)) {
+      let n = 1;
+      while (usedParentNames.has(`PRATELEIRA G ${n}`)) {
+        n += 1;
+      }
+      const next = `PRATELEIRA G ${n}`;
+      usedParentNames.add(next.toUpperCase());
+      return next;
+    }
+    if (itemType === "box" || /^TRILHO\s+\d+/i.test(raw)) {
+      let n = 1;
+      while (usedParentNames.has(`TRILHO ${n}`)) {
+        n += 1;
+      }
+      const next = `Trilho ${n}`;
+      usedParentNames.add(next.toUpperCase());
+      return next;
+    }
+    const base = raw || "Grupo";
+    if (!usedParentNames.has(base.toUpperCase())) {
+      usedParentNames.add(base.toUpperCase());
+      return base;
+    }
+    let idx = 2;
+    while (usedParentNames.has(`${base} (${idx})`.toUpperCase())) {
+      idx += 1;
+    }
+    const next = `${base} (${idx})`;
+    usedParentNames.add(next.toUpperCase());
+    return next;
+  };
+
+  const orderedList = [...sourceList].sort((a, b) => {
+    const ra = a?.type === "rack" ? 0 : 1;
+    const rb = b?.type === "rack" ? 0 : 1;
+    return ra - rb;
+  });
+
+  orderedList.forEach((target, idx) => {
+    if (!target) return;
+    const newId = `${target.type}-${timestamp}-${idx}`;
+    newIds.push(newId);
+
+    let newGroupId = target.groupId || target.props?.groupId;
+    if (newGroupId) {
+      if (!groupMap[newGroupId]) {
+        const prefix = target.type === "box" ? "box_group" : "drawer_group";
+        groupMap[newGroupId] = `${prefix}_${timestamp}_${Math.floor(Math.random() * 10000)}`;
+      }
+      newGroupId = groupMap[newGroupId];
+    }
+
+    const isAddressType = isAddressItemType(target.type);
+    const newFolderId = isAddressType ? `folder_addr_${newId}` : undefined;
+    const newFolderName = isAddressType
+      ? target.folderName || target.props?.folderName || getDefaultAddressCode(projectName)
+      : undefined;
+
+    let itemName = target.name;
+    if (target.type === "drawer_g") {
+      itemName = target.name || DRAWER_G_STANDARD_NAME;
+    } else if (target.type === "pallet") {
+      itemName = resolvePalletName(target.props);
+    } else if (target.type === "box") {
+      itemName = getBoxRailAddressCodeName(target.props);
+    } else if (!itemName?.includes("(Cópia)")) {
+      itemName = `${itemName || target.type} (Cópia)`;
+    }
+
+    if (target.type === "rack") {
+      rackMap[target.id] = {
+        newRackId: newId,
+        parentFolderId: `folder_rack_${newId}`,
+        parentFolderName: itemName.toUpperCase(),
+      };
+    }
+
+    const oldRackId = target.rackId || target.props?.rackId;
+    const mappedRack = oldRackId ? rackMap[oldRackId] : null;
+
+    let newParentFolderId = target.parentFolderId || target.props?.parentFolderId;
+    let newParentFolderName = target.parentFolderName || target.props?.parentFolderName;
+
+    if (!mappedRack && (newParentFolderId || newGroupId)) {
+      const parentKey = newParentFolderId || `group_parent_${newGroupId}`;
+      if (!parentFolderMap[parentKey]) {
+        const prefix = target.type === "box" ? "folder_box" : "folder_drawer";
+        parentFolderMap[parentKey] = {
+          id: `${prefix}_${timestamp}_${Object.keys(parentFolderMap).length + 1}`,
+          name: allocateParentFolderName(newParentFolderName, target.type),
+        };
+      }
+      newParentFolderId = parentFolderMap[parentKey].id;
+      newParentFolderName = parentFolderMap[parentKey].name;
+    }
+
+    const isFloor = target.type === "floor";
+
+    newItems.push({
+      ...JSON.parse(JSON.stringify(target)),
+      id: newId,
+      isMainFloor: false, // Duplicatas de piso nunca sao o piso principal
+      groupId: newGroupId || target.groupId,
+      folderId: newFolderId,
+      folderName: newFolderName,
+      ...(mappedRack
+        ? {
+            isRackPallet: true,
+            rackId: mappedRack.newRackId,
+            parentFolderId: mappedRack.parentFolderId,
+            parentFolderName: mappedRack.parentFolderName,
+          }
+        : newParentFolderId
+          ? {
+              parentFolderId: newParentFolderId,
+              parentFolderName: newParentFolderName,
+            }
+          : {}),
+      name: itemName,
+      position: [
+        target.position?.[0] !== undefined ? target.position[0] : 0,
+        target.position?.[1] !== undefined ? target.position[1] : 0,
+        target.position?.[2] !== undefined ? target.position[2] : 0,
+      ],
+      props: {
+        ...(target.props ? JSON.parse(JSON.stringify(target.props)) : {}),
+        groupId: newGroupId || target.props?.groupId,
+        folderId: newFolderId,
+        folderName: newFolderName,
+        ...(mappedRack
+          ? {
+              isRackPallet: true,
+              rackId: mappedRack.newRackId,
+              parentFolderId: mappedRack.parentFolderId,
+              parentFolderName: mappedRack.parentFolderName,
+            }
+          : newParentFolderId
+            ? {
+                parentFolderId: newParentFolderId,
+                parentFolderName: newParentFolderName,
+              }
+            : {}),
+        colorSeed: Math.random(),
+        ...(isFloor ? { isMain: false, isMainFloor: false } : {}),
+      },
+    });
+  });
+
+  return { newItems, newIds };
+}
+
 export function normalizeAddressFolderName(currentName, nextPrefix, prevPrefix = null) {
   const trimmed = String(currentName || "").trim();
   if (!trimmed) return `${nextPrefix}A01N1`;
@@ -1180,148 +1413,28 @@ export function useSectorState(projectName = "33") {
     [items, pushHistory]
   );
 
-  // Duplicate item (supports single and multi-selection, preserving groups)
+  // Duplicate item (supports single and multi-selection, creating fresh independent groups/folders)
   const duplicateItem = useCallback(
     (id) => {
-      let idsToDup =
+      const baseIds =
         selectedIds.length > 1 && (!id || selectedIds.includes(id))
           ? selectedIds
           : id
             ? [id]
             : selectedIds;
 
+      const idsToDup = expandSelectionForClone(baseIds, items);
       if (idsToDup.length === 0) return;
-
-      // Expand to include the entire group (and any rack + attached rack pallets)
-      const groupIds = new Set();
-      const rackIds = new Set();
-      idsToDup.forEach((tid) => {
-        const it = items.find((x) => x.id === tid);
-        const gid = it?.groupId || it?.props?.groupId;
-        if (gid) groupIds.add(gid);
-        if (it?.type === "rack") rackIds.add(it.id);
-      });
-
-      idsToDup = idsToDup.filter((tid) => {
-        const it = items.find((x) => x.id === tid);
-        if (!it) return false;
-        if (isItemMovementLocked(it)) {
-          return rackIds.has(it.rackId || it.props?.rackId);
-        }
-        return true;
-      });
-      if (idsToDup.length === 0) return;
-
-      if (groupIds.size > 0 || rackIds.size > 0) {
-        const extraIds = items
-          .filter((it) => {
-            const gid = it.groupId || it.props?.groupId;
-            const rid = it.rackId || it.props?.rackId;
-            return (gid && groupIds.has(gid)) || (rid && rackIds.has(rid));
-          })
-          .map((it) => it.id);
-        idsToDup = [...new Set([...idsToDup, ...extraIds])];
-      }
 
       pushHistory(items);
-      const timestamp = Date.now();
-      const newItems = [];
-      const newIds = [];
-      const groupMap = {};
-      const rackMap = {};
-
-      // Garante que racks sejam mapeados antes de seus pallets acoplados
-      const orderedIdsToDup = [...idsToDup].sort((a, b) => {
-        const ia = items.find((x) => x.id === a);
-        const ib = items.find((x) => x.id === b);
-        const ra = ia?.type === "rack" ? 0 : 1;
-        const rb = ib?.type === "rack" ? 0 : 1;
-        return ra - rb;
-      });
-
-      orderedIdsToDup.forEach((targetId, idx) => {
-        const target = items.find((it) => it.id === targetId);
-        if (!target) return;
-        const newId = `${target.type}-${timestamp}-${idx}`;
-        newIds.push(newId);
-
-        let newGroupId = target.groupId || target.props?.groupId;
-        if (newGroupId) {
-          if (!groupMap[newGroupId]) {
-            const prefix = target.type === "box" ? "box_group" : "drawer_group";
-            groupMap[newGroupId] = `${prefix}_${timestamp}_${Math.floor(Math.random() * 1000)}`;
-          }
-          newGroupId = groupMap[newGroupId];
-        }
-
-        const isAddressType = isAddressItemType(target.type);
-        const newFolderId = isAddressType ? `folder_addr_${newId}` : undefined;
-        const newFolderName = isAddressType
-          ? target.folderName || target.props?.folderName || getDefaultAddressCode(projectName)
-          : undefined;
-
-        let itemName = target.name;
-        if (target.type === "drawer_g") {
-          itemName = target.name || DRAWER_G_STANDARD_NAME;
-        } else if (target.type === "pallet") {
-          itemName = resolvePalletName(target.props);
-        } else if (target.type === "box") {
-          itemName = getBoxRailAddressCodeName(target.props);
-        } else if (!itemName?.includes("(Cópia)")) {
-          itemName = `${itemName || target.type} (Cópia)`;
-        }
-
-        if (target.type === "rack") {
-          rackMap[target.id] = {
-            newRackId: newId,
-            parentFolderId: `folder_rack_${newId}`,
-            parentFolderName: itemName.toUpperCase(),
-          };
-        }
-
-        const oldRackId = target.rackId || target.props?.rackId;
-        const mappedRack = oldRackId ? rackMap[oldRackId] : null;
-        const isFloor = target.type === "floor";
-
-        newItems.push({
-          ...JSON.parse(JSON.stringify(target)),
-          id: newId,
-          isMainFloor: false, // Duplicatas de piso nunca são o piso principal
-          groupId: newGroupId || target.groupId,
-          folderId: newFolderId,
-          folderName: newFolderName,
-          ...(mappedRack
-            ? {
-                isRackPallet: true,
-                rackId: mappedRack.newRackId,
-                parentFolderId: mappedRack.parentFolderId,
-                parentFolderName: mappedRack.parentFolderName,
-              }
-            : {}),
-          name: itemName,
-          position: [
-            target.position?.[0] !== undefined ? target.position[0] : 0,
-            target.position?.[1] !== undefined ? target.position[1] : 0,
-            target.position?.[2] !== undefined ? target.position[2] : 0,
-          ],
-          props: {
-            ...(target.props ? JSON.parse(JSON.stringify(target.props)) : {}),
-            groupId: newGroupId || target.props?.groupId,
-            folderId: newFolderId,
-            folderName: newFolderName,
-            ...(mappedRack
-              ? {
-                  isRackPallet: true,
-                  rackId: mappedRack.newRackId,
-                  parentFolderId: mappedRack.parentFolderId,
-                  parentFolderName: mappedRack.parentFolderName,
-                }
-              : {}),
-            colorSeed: Math.random(),
-            ...(isFloor ? { isMain: false, isMainFloor: false } : {}),
-          },
-        });
-      });
+      const sourceList = idsToDup
+        .map((tid) => items.find((it) => it.id === tid))
+        .filter(Boolean);
+      const { newItems, newIds } = cloneItemsWithFreshGroups(
+        sourceList,
+        items,
+        projectName
+      );
 
       if (newItems.length > 0) {
         setItems((prev) => [...prev, ...newItems]);
@@ -1721,44 +1834,18 @@ export function useSectorState(projectName = "33") {
   // Copy item to clipboard (Ctrl + C) - supports multiple items and full group expansion
   const copyItem = useCallback(
     (id) => {
-      const idsToCopy =
+      const baseIds =
         selectedIds.length > 1 && (!id || selectedIds.includes(id))
           ? selectedIds
           : id
             ? [id]
             : selectedIds;
 
-      if (idsToCopy.length === 0) return null;
+      const expandedIds = expandSelectionForClone(baseIds, items);
+      if (expandedIds.length === 0) return null;
 
-      // Expand to include the entire group and any rack + attached rack pallets
-      const groupIds = new Set();
-      const rackIds = new Set();
-      idsToCopy.forEach((tid) => {
-        const it = items.find((x) => x.id === tid);
-        const gid = it?.groupId || it?.props?.groupId;
-        if (gid) groupIds.add(gid);
-        if (it?.type === "rack") rackIds.add(it.id);
-      });
-
-      let fullList = items.filter((it) => {
-        if (!idsToCopy.includes(it.id)) return false;
-        if (isItemMovementLocked(it)) {
-          return rackIds.has(it.rackId || it.props?.rackId);
-        }
-        return true;
-      });
-      if (groupIds.size > 0 || rackIds.size > 0) {
-        const groupItems = items.filter((it) => {
-          const gid = it.groupId || it.props?.groupId;
-          const rid = it.rackId || it.props?.rackId;
-          return (gid && groupIds.has(gid)) || (rid && rackIds.has(rid));
-        });
-        const map = new Map();
-        fullList.forEach((it) => map.set(it.id, it));
-        groupItems.forEach((it) => map.set(it.id, it));
-        fullList = Array.from(map.values());
-      }
-
+      const expandedSet = new Set(expandedIds);
+      const fullList = items.filter((it) => expandedSet.has(it.id));
       if (fullList.length === 0) return null;
 
       const copy = JSON.parse(JSON.stringify(fullList));
@@ -1775,7 +1862,7 @@ export function useSectorState(projectName = "33") {
     [items, selectedIds]
   );
 
-  // Paste item from clipboard (Ctrl + V) - creates an independent copy with fresh group/rack IDs
+  // Paste item from clipboard (Ctrl + V) - creates an independent copy with fresh group/rack/folder IDs
   const pasteItem = useCallback(() => {
     let targets = clipboardRef.current;
     if (!targets && typeof window !== "undefined") {
@@ -1795,96 +1882,12 @@ export function useSectorState(projectName = "33") {
     if (list.length === 0) return null;
 
     pushHistory(items);
-
-    const timestamp = Date.now();
-    const newItems = [];
-    const newIds = [];
-    const groupMap = {};
-    const rackMap = {};
-
-    const orderedList = [...list].sort((a, b) => {
-      const ra = a?.type === "rack" ? 0 : 1;
-      const rb = b?.type === "rack" ? 0 : 1;
-      return ra - rb;
-    });
-
-    orderedList.forEach((target, idx) => {
-      const newId = `${target.type}-${timestamp}-${idx}`;
-      newIds.push(newId);
-
-      let newGroupId = target.groupId || target.props?.groupId;
-      if (newGroupId) {
-        if (!groupMap[newGroupId]) {
-          const prefix = target.type === "box" ? "box_group" : "drawer_group";
-          groupMap[newGroupId] = `${prefix}_${timestamp}_${Math.floor(Math.random() * 1000)}`;
-        }
-        newGroupId = groupMap[newGroupId];
-      }
-
-      let itemName = target.name;
-      if (target.type === "drawer_g") {
-        itemName = target.name || DRAWER_G_STANDARD_NAME;
-      } else if (target.type === "pallet") {
-        itemName = resolvePalletName(target.props);
-      } else if (target.type === "box") {
-        itemName = getBoxRailAddressCodeName(target.props);
-      } else if (!itemName?.includes("(Cópia)")) {
-        itemName = `${itemName || target.type} (Cópia)`;
-      }
-
-      if (target.type === "rack") {
-        rackMap[target.id] = {
-          newRackId: newId,
-          parentFolderId: `folder_rack_${newId}`,
-          parentFolderName: itemName.toUpperCase(),
-        };
-      }
-
-      const oldRackId = target.rackId || target.props?.rackId;
-      const mappedRack = oldRackId ? rackMap[oldRackId] : null;
-      const isAddressType = isAddressItemType(target.type);
-      const newFolderId = isAddressType ? `folder_addr_${newId}` : undefined;
-      const newFolderName = isAddressType
-        ? target.folderName || target.props?.folderName || getDefaultAddressCode(projectName)
-        : undefined;
-
-      newItems.push({
-        ...JSON.parse(JSON.stringify(target)),
-        id: newId,
-        groupId: newGroupId || target.groupId,
-        folderId: newFolderId,
-        folderName: newFolderName,
-        ...(mappedRack
-          ? {
-              isRackPallet: true,
-              rackId: mappedRack.newRackId,
-              parentFolderId: mappedRack.parentFolderId,
-              parentFolderName: mappedRack.parentFolderName,
-            }
-          : {}),
-        name: itemName,
-        position: [
-          target.position?.[0] !== undefined ? target.position[0] : 0,
-          target.position?.[1] !== undefined ? target.position[1] : 0,
-          target.position?.[2] !== undefined ? target.position[2] : 0,
-        ],
-        props: {
-          ...(target.props ? JSON.parse(JSON.stringify(target.props)) : {}),
-          groupId: newGroupId || target.props?.groupId,
-          folderId: newFolderId,
-          folderName: newFolderName,
-          ...(mappedRack
-            ? {
-                isRackPallet: true,
-                rackId: mappedRack.newRackId,
-                parentFolderId: mappedRack.parentFolderId,
-                parentFolderName: mappedRack.parentFolderName,
-              }
-            : {}),
-          colorSeed: Math.random(),
-        },
-      });
-    });
+    const { newItems, newIds } = cloneItemsWithFreshGroups(
+      list,
+      items,
+      projectName
+    );
+    if (newItems.length === 0) return null;
 
     setItems((prev) => [...prev, ...newItems]);
     setSelectedIds(newIds.length > 0 ? [newIds[0]] : []);

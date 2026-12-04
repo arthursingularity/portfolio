@@ -3,6 +3,11 @@
 import React, { useRef, useLayoutEffect, useCallback } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
+import { computeItemLocalBox } from "../../state/modelBounds";
+
+const _localBox = new THREE.Box3();
+const _size = new THREE.Vector3();
+const _center = new THREE.Vector3();
 
 /**
  * Geometrias unitárias estáticas reutilizáveis.
@@ -51,47 +56,27 @@ export default function HoverBoundingBox({
   const updateBoundingBox = useCallback(() => {
     if (!target || !groupRef.current) return;
 
-    target.updateMatrixWorld(true);
-    const inverseTarget = target.matrixWorld.clone().invert();
-    const localBox = new THREE.Box3();
+    computeItemLocalBox(item, target, _localBox);
 
-    target.traverse((child) => {
-      if (!child.isMesh || !child.geometry || !child.visible) return;
-      if (isHelperNode(child, target)) return;
-
-      if (!child.geometry.boundingBox) {
-        child.geometry.computeBoundingBox();
-      }
-      if (child.geometry.boundingBox) {
-        const geomBox = child.geometry.boundingBox.clone();
-        child.updateMatrixWorld(true);
-        const childToTarget = child.matrixWorld.clone().premultiply(inverseTarget);
-        geomBox.applyMatrix4(childToTarget);
-        localBox.union(geomBox);
-      }
-    });
-
-    if (localBox.isEmpty()) {
+    if (_localBox.isEmpty()) {
       groupRef.current.visible = false;
       return;
     }
 
-    const size = new THREE.Vector3();
-    const center = new THREE.Vector3();
-    localBox.getSize(size);
-    localBox.getCenter(center);
+    _localBox.getSize(_size);
+    _localBox.getCenter(_center);
 
     const padX = 0.006;
     const padY = 0.016;
     const padZ = 0.016;
-    const sx = Math.max(0.04, size.x + padX);
-    const sy = Math.max(0.02, size.y + padY);
-    const sz = Math.max(0.04, size.z + padZ);
+    const sx = Math.max(0.04, _size.x + padX);
+    const sy = Math.max(0.02, _size.y + padY);
+    const sz = Math.max(0.04, _size.z + padZ);
 
-    groupRef.current.position.set(center.x, center.y, center.z);
+    groupRef.current.position.set(_center.x, _center.y, _center.z);
     groupRef.current.scale.set(sx, sy, sz);
     groupRef.current.visible = true;
-  }, [target]);
+  }, [target, item]);
 
   useLayoutEffect(() => {
     updateBoundingBox();

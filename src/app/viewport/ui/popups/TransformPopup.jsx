@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import * as THREE from "three";
 import { Icon } from "@iconify/react";
 import { getModelLocalCenter, getSelectionWorldCenter } from "../../state/transformUtils";
+import { isItemMovementLocked } from "../../state/sectorState";
 
 /**
  * TransformPopup - Manipulador Fixo de Posição e Rotação
@@ -99,9 +100,12 @@ export default function TransformPopup({
 
   if (!primaryItem) return null;
 
+  const isMovementLocked =
+    activeItems.length > 0 && activeItems.every((it) => isItemMovementLocked(it));
+
   // Handle position change (X, Y, Z)
   const applyPosition = (axisKey, newNum) => {
-    if (isNaN(newNum)) return;
+    if (isMovementLocked || isNaN(newNum)) return;
     const rounded = Math.round(newNum * 100) / 100;
     // axisKey: 'x' -> 0, 'y' -> 2 (profundidade chão), 'z' -> 1 (altura vertical)
     const axisIdx = axisKey === "x" ? 0 : axisKey === "y" ? 2 : 1;
@@ -125,6 +129,7 @@ export default function TransformPopup({
 
   // Centralized rotation around model center (or center between models for multi-selection)
   const performRotation = (axis, deltaDeg) => {
+    if (isMovementLocked) return;
     const deltaRad = (deltaDeg * Math.PI) / 180;
     if (Math.abs(deltaRad) < 1e-6) return;
 
@@ -225,6 +230,7 @@ export default function TransformPopup({
 
   // Snap to ground (Z / Altura = 0)
   const snapToGround = () => {
+    if (isMovementLocked) return;
     if (isMulti) {
       const updates = activeItems.map((it) => {
         const p = [...(it.position || [0, 0, 0])];
@@ -251,13 +257,22 @@ export default function TransformPopup({
             Mover / Rotacionar
           </span>
         </div>
+        {isMovementLocked && (
+          <span className="text-[10px] font-mono text-neutral-500">
+            Fixo (Porta-Paletes)
+          </span>
+        )}
       </div>
 
       {/* Linha divisória */}
       <div className="h-[1px] w-auto bg-neutral-700/70" />
 
       {/* Seção 1: Posição (Metros) */}
-      <div className="flex flex-col space-y-2">
+      <div
+        className={`flex flex-col space-y-2 ${
+          isMovementLocked ? "opacity-40 pointer-events-none select-none" : ""
+        }`}
+      >
         <div className="flex items-center space-x-1">
           <Icon
             icon="basil:move-outline"
@@ -353,7 +368,11 @@ export default function TransformPopup({
       <div className="h-[1px] w-auto bg-neutral-700/70" />
 
       {/* Seção 2: Rotação (Graus) */}
-      <div className="flex flex-col space-y-2">
+      <div
+        className={`flex flex-col space-y-2 ${
+          isMovementLocked ? "opacity-40 pointer-events-none select-none" : ""
+        }`}
+      >
         <div className="flex items-center space-x-1">
           <Icon
             icon="basil:refresh-solid"

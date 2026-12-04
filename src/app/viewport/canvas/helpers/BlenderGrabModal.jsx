@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { useThree } from "@react-three/fiber";
 import { getSelectionWorldCenter } from "../../state/transformUtils";
 import { getLastPointerPos } from "../../state/pointerTracker";
+import { isItemMovementLocked } from "../../state/sectorState";
 
 /**
  * BlenderGrabModal (Mover G - Blender Style)
@@ -30,13 +31,13 @@ export default function BlenderGrabModal({
   orbitControlsRef,
   isGrabActive = false,
   axisLock = null,
-  setAxisLock = () => {},
+  setAxisLock = () => { },
   snapToGrid = false,
   gridSnapSize = 0.025,
   justFinishedTransformRef = null,
   onTransformStart,
-  onFinishGrab = () => {},
-  onGrabInfoChange = () => {},
+  onFinishGrab = () => { },
+  onGrabInfoChange = () => { },
 }) {
   const { camera, gl } = useThree();
 
@@ -95,12 +96,13 @@ export default function BlenderGrabModal({
 
   // Iniciar e encerrar sessão de Grab
   useEffect(() => {
-    const rawTargets =
+    const rawTargets = (
       selectedItems && selectedItems.length > 0
         ? selectedItems
         : selectedItem
-        ? [selectedItem]
-        : [];
+          ? [selectedItem]
+          : []
+    ).filter((it) => !isItemMovementLocked(it));
 
     if (!isGrabActive || !axisLock || rawTargets.length === 0) {
       if (stateRef.current.isGrabbing) {
@@ -124,17 +126,22 @@ export default function BlenderGrabModal({
       return;
     }
 
-    // Include all items in the selection, plus any items belonging to the same group (e.g. Gaveta G prateleira)
+    // Include all items in the selection, plus group members and pallets attached to selected racks
     const groupIds = new Set();
+    const rackIds = new Set();
     rawTargets.forEach((it) => {
       const gid = it.groupId || it.props?.groupId;
       if (gid) groupIds.add(gid);
+      if (it.type === "rack") rackIds.add(it.id);
     });
 
     let effectiveTargets = rawTargets;
     if (allItems && allItems.length > 0) {
       const others = allItems.filter((it) => {
         if (rawTargets.some((r) => r.id === it.id)) return false;
+        const rid = it.rackId || it.props?.rackId;
+        if (rid && rackIds.has(rid)) return true;
+        if (isItemMovementLocked(it)) return false;
         const gid = it.groupId || it.props?.groupId;
         if (gid && groupIds.has(gid)) return true;
         // Fallback: gavetas G empilhadas na mesma prateleira/coluna caso não possuam groupId explícito
@@ -208,9 +215,9 @@ export default function BlenderGrabModal({
     try {
       if (gl.domElement && !document.pointerLockElement) {
         const p = gl.domElement.requestPointerLock?.();
-        if (p && typeof p.catch === "function") p.catch(() => {});
+        if (p && typeof p.catch === "function") p.catch(() => { });
       }
-    } catch (e) {}
+    } catch (e) { }
 
     const primaryTarget = effectiveTargets[0];
     const targetNode = primaryTarget ? targetRegistryRef?.current?.[primaryTarget.id] : null;
@@ -340,20 +347,22 @@ export default function BlenderGrabModal({
       document.exitPointerLock?.();
     }
 
-    const updates = s.activeTargets.map((it) => {
-      const node = targetRegistryRef?.current?.[it.id];
-      const newPos = node
-        ? [
+    const updates = s.activeTargets
+      .filter((it) => !isItemMovementLocked(it))
+      .map((it) => {
+        const node = targetRegistryRef?.current?.[it.id];
+        const newPos = node
+          ? [
             Math.round(node.position.x * 1000) / 1000,
             Math.round(node.position.y * 1000) / 1000,
             Math.round(node.position.z * 1000) / 1000,
           ]
-        : it.position;
-      return {
-        id: it.id,
-        position: newPos,
-      };
-    });
+          : it.position;
+        return {
+          id: it.id,
+          position: newPos,
+        };
+      });
 
     if (updates.length > 1 && callbacksRef.current.onUpdateTransforms) {
       callbacksRef.current.onUpdateTransforms(updates);

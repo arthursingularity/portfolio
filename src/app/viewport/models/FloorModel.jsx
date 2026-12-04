@@ -1,7 +1,16 @@
 "use client";
 
-import React, { useMemo, useEffect, useState, useRef, useCallback } from "react";
+import React, { useMemo, useEffect, useLayoutEffect, useState, useRef, useCallback } from "react";
 import * as THREE from "three";
+import { getInstancedStandardMaterial } from "./materialCache";
+
+let cachedUnitCellGeo = null;
+function getUnitCellGeometry() {
+  if (!cachedUnitCellGeo) {
+    cachedUnitCellGeo = new THREE.BoxGeometry(1, 0.002, 1);
+  }
+  return cachedUnitCellGeo;
+}
 
 /**
  * ============================================================================
@@ -50,7 +59,7 @@ function getLineCells(c0, r0, c1, r1) {
   return cells;
 }
 
-export default function FloorModel({
+function FloorModel({
   width = 12,
   depth = 12,
   thickness = 0.08,
@@ -99,8 +108,8 @@ export default function FloorModel({
     }
   }, [color, materials.concrete]);
 
-  const safeW = Math.max(0.5, Number(width) || 10);
-  const safeD = Math.max(0.5, Number(depth) || 10);
+  const safeW = Math.max(0.1, Number(width) || 10);
+  const safeD = Math.max(0.1, Number(depth) || 10);
   const fixedThickness = 0.08; // Altura sempre fixa
 
   // Tamanho do quadradinho da grade (grid size)
@@ -345,8 +354,57 @@ export default function FloorModel({
     return () => window.removeEventListener("pointerup", handleGlobalPointerUp);
   }, [commitPaint, orbitControlsRef]);
 
-  // Lista de células pintadas ativas
-  const cellList = Object.entries(localCells || {});
+  // Lista de células pintadas ativas (InstancedMesh de 1 único draw call)
+  const cellList = useMemo(() => Object.entries(localCells || {}), [localCells]);
+  const cellsInstRef = useRef(null);
+  const unitCellGeo = useMemo(() => getUnitCellGeometry(), []);
+  const cellInstMat = useMemo(
+    () =>
+      getInstancedStandardMaterial({
+        roughness: 0.35,
+        metalness: 0.08,
+        wireframe: false,
+      }),
+    []
+  );
+  const cellCapacity = useMemo(() => {
+    const len = Math.max(64, cellList.length);
+    return Math.pow(2, Math.ceil(Math.log2(len)));
+  }, [cellList.length]);
+
+  useLayoutEffect(() => {
+    const mesh = cellsInstRef.current;
+    if (!mesh) return;
+    if (!mesh.instanceColor || mesh.instanceColor.count < cellCapacity) {
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(
+        new Float32Array(cellCapacity * 3).fill(1),
+        3
+      );
+    }
+
+    const mat4 = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    const col = new THREE.Color();
+    const yPos = fixedThickness / 2 + 0.0016;
+
+    mesh.count = cellList.length;
+    for (let i = 0; i < cellList.length; i++) {
+      const [, cell] = cellList[i];
+      const sz = (Number(cell.size) || cellSize) * 0.99;
+      pos.set(cell.x, yPos, cell.z);
+      scl.set(sz, 1, sz);
+      mat4.compose(pos, quat, scl);
+      mesh.setMatrixAt(i, mat4);
+      col.set(cell.color || "#FACC15");
+      mesh.setColorAt(i, col);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
+  }, [cellList, cellSize, fixedThickness, cellCapacity]);
 
   // Cores dinâmicas do Hover para TODOS os quadradinhos (Azul Claro)
   const hoverVisual = useMemo(() => {
@@ -407,24 +465,16 @@ export default function FloorModel({
         <boxGeometry args={[safeW, fixedThickness, safeD]} />
       </mesh>
 
-      {/* ── 2. Células / Quadradinhos Pintados (Linhas Retas, Diagonais e Áreas) ── */}
-      {cellList.map(([key, cell]) => {
-        const size = Number(cell.size) || cellSize;
-        return (
-          <mesh
-            key={key}
-            position={[cell.x, fixedThickness / 2 + 0.0016, cell.z]}
-            raycast={() => null}
-          >
-            <boxGeometry args={[size * 0.99, 0.002, size * 0.99]} />
-            <meshStandardMaterial
-              color={cell.color || "#FACC15"}
-              roughness={0.35}
-              metalness={0.08}
-            />
-          </mesh>
-        );
-      })}
+      {/* ── 2. Células / Quadradinhos Pintados (1 único InstancedMesh draw call) ── */}
+      {cellList.length > 0 && (
+        <instancedMesh
+          key={`floor-cells-${cellCapacity}`}
+          ref={cellsInstRef}
+          args={[unitCellGeo, cellInstMat, cellCapacity]}
+          frustumCulled={false}
+          raycast={() => null}
+        />
+      )}
 
       {/* ── 3. Quadriculado (Grid Lines) quando o Modo Marcação está ativo ── */}
       {markingMode && gridGeometry && (
@@ -463,3 +513,5 @@ export default function FloorModel({
     </group>
   );
 }
+
+export default React.memo(FloorModel);

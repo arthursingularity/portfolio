@@ -2,7 +2,7 @@
  * Model type constants and domain helper functions
  */
 
-export const RESIZABLE_TYPES = ["wall", "bar", "floor", "joined", "cube"];
+export const RESIZABLE_TYPES = ["wall", "bar", "floor", "joined", "cube", "table"];
 
 /**
  * Checks whether a given model item or type identifier supports direct metric sizing/scaling

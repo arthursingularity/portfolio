@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { TransformControls } from "@react-three/drei";
 import { getSelectionWorldCenter } from "../../state/transformUtils";
+import { isItemMovementLocked } from "../../state/sectorState";
 
 /**
  * SelectionGizmo - Manipulador 3D centralizado para seleção única e múltipla
@@ -53,7 +54,7 @@ export default function SelectionGizmo({
     return [];
   }, [selectedItems, selectedId, allItems]);
 
-  // Expande a seleção para incluir todos os membros do grupo (Gaveta G, Caixas Brancas multiplicadas)
+  // Expande a seleção para incluir todos os membros do grupo (GAVETA GG, Caixas plasticas multiplicadas)
   const effectiveGroupItems = useMemo(() => {
     if (!activeSelectedItems || activeSelectedItems.length === 0) return [];
     const groupIds = new Set();
@@ -72,7 +73,7 @@ export default function SelectionGizmo({
         map.set(it.id, it);
       }
     });
-    return Array.from(map.values());
+    return Array.from(map.values()).filter((it) => !isItemMovementLocked(it));
   }, [activeSelectedItems, allItems]);
 
   // Centro geométrico imediato da seleção (calculado na renderização para nunca nascer em 0,0,0)
@@ -212,13 +213,26 @@ export default function SelectionGizmo({
           dragSession.startPivotPos.copy(pivotRef.current.position);
           dragSession.startPivotQuat.copy(pivotRef.current.quaternion);
 
-          // Find all target nodes (including all items in their groups)
-          const targetItems = effectiveGroupItems.length > 0 ? effectiveGroupItems : activeSelectedItems;
+          // Find all target nodes (including group members and pallets attached to selected racks)
+          const baseTargets = effectiveGroupItems.length > 0 ? effectiveGroupItems : activeSelectedItems;
+          const selectedRackIds = new Set(
+            baseTargets.filter((it) => it.type === "rack").map((it) => it.id)
+          );
+          const rackPallets =
+            selectedRackIds.size > 0 && Array.isArray(allItems)
+              ? allItems.filter(
+                  (it) =>
+                    !baseTargets.some((b) => b.id === it.id) &&
+                    selectedRackIds.has(it.rackId || it.props?.rackId)
+                )
+              : [];
+          const targetItems = [...baseTargets, ...rackPallets];
 
           dragSession.targets = targetItems.map((it) => {
             const node = targetRegistryRef?.current?.[it.id];
             return {
               id: it.id,
+              isAttachedRackPallet: isItemMovementLocked(it),
               node,
               startPos: node
                 ? node.position.clone()
@@ -239,26 +253,28 @@ export default function SelectionGizmo({
         if (isTransformingRef) isTransformingRef.current = false;
 
         if (dragSession.targets.length > 0) {
-          const updates = dragSession.targets.map((t) => {
-            const pos = t.node ? t.node.position : t.startPos;
-            const eul = t.node
-              ? new THREE.Euler().setFromQuaternion(t.node.quaternion, "XYZ")
-              : t.startRot;
+          const updates = dragSession.targets
+            .filter((t) => !t.isAttachedRackPallet)
+            .map((t) => {
+              const pos = t.node ? t.node.position : t.startPos;
+              const eul = t.node
+                ? new THREE.Euler().setFromQuaternion(t.node.quaternion, "XYZ")
+                : t.startRot;
 
-            return {
-              id: t.id,
-              position: [
-                Math.round(pos.x * 10000) / 10000,
-                Math.round(pos.y * 10000) / 10000,
-                Math.round(pos.z * 10000) / 10000,
-              ],
-              rotation: [
-                Math.round(eul.x * 10000) / 10000,
-                Math.round(eul.y * 10000) / 10000,
-                Math.round(eul.z * 10000) / 10000,
-              ],
-            };
-          });
+              return {
+                id: t.id,
+                position: [
+                  Math.round(pos.x * 10000) / 10000,
+                  Math.round(pos.y * 10000) / 10000,
+                  Math.round(pos.z * 10000) / 10000,
+                ],
+                rotation: [
+                  Math.round(eul.x * 10000) / 10000,
+                  Math.round(eul.y * 10000) / 10000,
+                  Math.round(eul.z * 10000) / 10000,
+                ],
+              };
+            });
 
           if (onUpdateTransforms && updates.length > 1) {
             onUpdateTransforms(updates);
@@ -337,7 +353,7 @@ export default function SelectionGizmo({
     targetRegistryRef,
   ]);
 
-  if (activeSelectedItems.length === 0 || hideGizmo || isModalGrab) {
+  if (effectiveGroupItems.length === 0 || hideGizmo || isModalGrab) {
     return null;
   }
 

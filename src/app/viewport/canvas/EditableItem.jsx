@@ -1,52 +1,42 @@
 "use client";
 
-import React, { useRef, useEffect, useState, useCallback } from "react";
-import * as THREE from "three";
-import PalletModel from "../models/PalletModel";
+import React, { useRef, useEffect, useState, useCallback, useMemo } from "react";
 import FloorModel from "../models/FloorModel";
-import BoxModel from "../models/BoxModel";
-import DrawerGModel from "../models/DrawerGModel";
 import WallModel from "../models/WallModel";
 import BarModel from "../models/BarModel";
 import CubeModel from "../models/CubeModel";
+import TableModel from "../models/TableModel";
+import RackModel from "../models/RackModel";
 import JoinedModel from "../models/JoinedModel";
 import UlmaMModel from "../models/UlmaMModel";
 import UlmaPModel from "../models/UlmaPModel";
+import CaixaGancho from "../models/CaixaGancho";
 import HoverBoundingBox from "./helpers/HoverBoundingBox";
+import { BATCHED_ITEM_TYPES } from "./InstancedSceneBatcher";
+import { getDefaultAddressCode, isAddressItemType } from "../state/sectorState";
 
-export default function EditableItem({
+function EditableItem({
   item,
   isSelected,
-  isPrimarySelected = false,
   isHovered: isHoveredProp,
   onPointerOverItem,
   onPointerOutItem,
   onSelect,
-  onUpdateTransform,
-  onUpdateTransforms,
   onUpdateProps,
-  selectedItems = [],
-  allItems = [],
   targetRegistryRef,
-  transformMode = "translate",
-  axisLock = null,
   isModalGrab = false,
-  snapToGrid = true,
-  gridSnapSize = 0.025,
   orbitControlsRef,
-  hideGizmo = false,
   justFinishedBoxDragRef,
   isTransforming = false,
   isTransformingRef = null,
   justFinishedTransformRef = null,
-  onTransformStart,
-  onTransformEnd,
+  projectName = "33",
+  palletItems = undefined,
 }) {
-  // Use state for target mesh so TransformControls re-renders immediately on mount
   const [target, setTarget] = useState(null);
   const [localHovered, setLocalHovered] = useState(false);
-  const transformRef = useRef(null);
 
+  const isBatched = BATCHED_ITEM_TYPES.has(item.type);
   const isHoverBlocked = Boolean(isTransforming) || Boolean(isModalGrab);
 
   const isHovered = !isHoverBlocked
@@ -54,32 +44,6 @@ export default function EditableItem({
       ? isHoveredProp
       : localHovered
     : false;
-
-
-
-  const callbacksRef = useRef({
-    onTransformStart,
-    onTransformEnd,
-    onUpdateTransform,
-    onUpdateTransforms,
-    onSelect,
-  });
-
-  useEffect(() => {
-    callbacksRef.current = {
-      onTransformStart,
-      onTransformEnd,
-      onUpdateTransform,
-      onUpdateTransforms,
-      onSelect,
-    };
-  }, [
-    onTransformStart,
-    onTransformEnd,
-    onUpdateTransform,
-    onUpdateTransforms,
-    onSelect,
-  ]);
 
   const setTargetCallback = useCallback(
     (node) => {
@@ -95,7 +59,7 @@ export default function EditableItem({
     [item.id, targetRegistryRef]
   );
 
-  // Keep group position, rotation, and scale synced with state
+  // Mantém posição, rotação e escala do grupo ancorado sincronizados com o estado
   useEffect(() => {
     if (target) {
       target.position.set(...item.position);
@@ -108,17 +72,48 @@ export default function EditableItem({
     }
   }, [item.position, item.rotation, item.scale, target]);
 
+  const defaultAddressCode = getDefaultAddressCode(projectName);
+
+  const userData = useMemo(
+    () => ({
+      itemId: item.id,
+      itemType: item.type,
+      isBatched,
+      addressCode: isAddressItemType(item.type)
+        ? item.folderName || item.props?.folderName || defaultAddressCode
+        : null,
+      folderName: isAddressItemType(item.type)
+        ? item.folderName || item.props?.folderName || defaultAddressCode
+        : null,
+      folderId: isAddressItemType(item.type)
+        ? item.folderId || item.props?.folderId || `folder_addr_${item.id}`
+        : null,
+      parentFolderId:
+        item.parentFolderId || item.props?.parentFolderId || null,
+      parentFolderName:
+        item.parentFolderName || item.props?.parentFolderName || null,
+    }),
+    [
+      item.id,
+      item.type,
+      item.folderName,
+      item.folderId,
+      item.parentFolderId,
+      item.parentFolderName,
+      item.props?.folderName,
+      item.props?.folderId,
+      item.props?.parentFolderId,
+      item.props?.parentFolderName,
+      isBatched,
+      defaultAddressCode,
+    ]
+  );
+
   const renderModel = () => {
+    // Modelos 'drawer_g', 'box' e 'pallet' são renderizados pelo InstancedSceneBatcher
+    if (isBatched) return null;
+
     switch (item.type) {
-      case "pallet":
-        return (
-          <PalletModel
-            {...item.props}
-            itemId={item.id}
-            modelId={item.id}
-            position={item.position}
-          />
-        );
       case "floor":
         return (
           <FloorModel
@@ -128,24 +123,24 @@ export default function EditableItem({
             orbitControlsRef={orbitControlsRef}
           />
         );
-      case "box":
-        return (
-          <BoxModel
-            {...item.props}
-            itemId={item.id}
-            modelId={item.id}
-            position={item.position}
-            name={item.name}
-          />
-        );
-      case "drawer_g":
-        return <DrawerGModel {...item.props} />;
       case "wall":
         return <WallModel {...item.props} />;
       case "bar":
         return <BarModel {...item.props} />;
       case "cube":
         return <CubeModel {...item.props} />;
+      case "table":
+        return <TableModel {...item.props} />;
+      case "rack":
+        return (
+          <RackModel
+            {...item.props}
+            rackId={item.id}
+            rackPosition={item.position}
+            rackRotation={item.rotation}
+            pallets={palletItems}
+          />
+        );
       case "joined":
         return <JoinedModel {...item.props} />;
       case "ulma_m":
@@ -166,6 +161,15 @@ export default function EditableItem({
             position={item.position}
           />
         );
+      case "caixa_gancho":
+        return (
+          <CaixaGancho
+            {...item.props}
+            itemId={item.id}
+            modelId={item.id}
+            position={item.position}
+          />
+        );
       default:
         return null;
     }
@@ -174,70 +178,78 @@ export default function EditableItem({
   if (item.hidden) return null;
 
   return (
-    <>
-      <group
-        ref={setTargetCallback}
-        onClick={(e) => {
-          if (
-            document.activeElement?.tagName === "INPUT" ||
-            document.activeElement?.tagName === "TEXTAREA"
-          ) {
-            document.activeElement.blur();
-          }
-          if (
-            justFinishedTransformRef?.current ||
-            isTransformingRef?.current ||
-            isTransforming ||
-            justFinishedBoxDragRef?.current ||
-            isModalGrab
-          ) {
-            e.stopPropagation();
-            return;
-          }
-          e.stopPropagation();
-          onSelect(item.id, e.shiftKey || e.ctrlKey || e.metaKey);
-        }}
-        onPointerOver={(e) => {
-          if (
-            isHoverBlocked ||
-            justFinishedBoxDragRef?.current
-          ) {
-            return;
-          }
-          if (!item.props?.markingMode) {
-            e.stopPropagation();
-            onPointerOverItem?.(item.id);
-            setLocalHovered(true);
-            document.body.style.cursor = "pointer";
-          }
-        }}
-        onPointerOut={() => {
-          if (
-            isHoverBlocked ||
-            justFinishedBoxDragRef?.current
-          ) {
-            setLocalHovered(false);
-            return;
-          }
-          if (!item.props?.markingMode) {
-            onPointerOutItem?.(item.id);
-            setLocalHovered(false);
-            document.body.style.cursor = "default";
-          }
-        }}
-      >
-        {renderModel()}
+    <group
+      ref={setTargetCallback}
+      name={item.name || item.type}
+      userData={userData}
+      onClick={
+        isBatched
+          ? undefined
+          : (e) => {
+              if (
+                document.activeElement?.tagName === "INPUT" ||
+                document.activeElement?.tagName === "TEXTAREA"
+              ) {
+                document.activeElement.blur();
+              }
+              if (
+                justFinishedTransformRef?.current ||
+                isTransformingRef?.current ||
+                isTransforming ||
+                justFinishedBoxDragRef?.current ||
+                isModalGrab
+              ) {
+                e.stopPropagation();
+                return;
+              }
+              e.stopPropagation();
+              onSelect(item.id, e.shiftKey || e.ctrlKey || e.metaKey);
+            }
+      }
+      onPointerOver={
+        isBatched
+          ? undefined
+          : (e) => {
+              if (isHoverBlocked || justFinishedBoxDragRef?.current) {
+                return;
+              }
+              if (!item.props?.markingMode) {
+                e.stopPropagation();
+                onPointerOverItem?.(item.id);
+                setLocalHovered(true);
+                document.body.style.cursor = "pointer";
+              }
+            }
+      }
+      onPointerOut={
+        isBatched
+          ? undefined
+          : () => {
+              if (isHoverBlocked || justFinishedBoxDragRef?.current) {
+                setLocalHovered(false);
+                return;
+              }
+              if (!item.props?.markingMode) {
+                onPointerOutItem?.(item.id);
+                setLocalHovered(false);
+                document.body.style.cursor = "default";
+              }
+            }
+      }
+    >
+      {renderModel()}
 
-        {/* 3D Blue Bounding Box Outline on Hover or when Selected (hides during floor marking mode) */}
-        {(isHovered || isSelected) && target && !item.props?.markingMode && (
-          <HoverBoundingBox
-            target={target}
-            item={item}
-            itemProps={item.props}
-            color="#38bdf8"
-          />
-        )}
-      </group>
-    </>
+      {/* 3D Blue Bounding Box Outline on Hover or when Selected (hides during floor marking mode) */}
+      {(isHovered || isSelected) && target && !item.props?.markingMode && (
+        <HoverBoundingBox
+          target={target}
+          item={item}
+          itemProps={item.props}
+          color="#38bdf8"
+        />
+      )}
+    </group>
   );
 }
+
+export default React.memo(EditableItem);

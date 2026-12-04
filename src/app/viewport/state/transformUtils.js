@@ -1,87 +1,21 @@
 "use client";
 
 import * as THREE from "three";
+import { computeItemLocalBox, getItemLocalCenterFast } from "./modelBounds";
+
+const _localBox = new THREE.Box3();
+const _combinedBox = new THREE.Box3();
+const _mat = new THREE.Matrix4();
+const _pos = new THREE.Vector3();
+const _euler = new THREE.Euler();
+const _quat = new THREE.Quaternion();
+const _scl = new THREE.Vector3(1, 1, 1);
 
 /**
- * Computes the geometric local center of a model from its live 3D meshes.
- * If meshes are not available yet, falls back to estimated model center from item props.
+ * Computes the geometric local center of a model (instant O(1) for standard/batched models).
  */
 export function getModelLocalCenter(node, item) {
-  if (node) {
-    node.updateMatrixWorld(true);
-    const inverseTarget = node.matrixWorld.clone().invert();
-    const localBox = new THREE.Box3();
-
-    node.traverse((child) => {
-      if (
-        child.isMesh &&
-        child.geometry &&
-        !child.name?.startsWith("__helper") &&
-        !child.userData?.isHelper
-      ) {
-        if (!child.geometry.boundingBox) {
-          child.geometry.computeBoundingBox();
-        }
-        if (child.geometry.boundingBox) {
-          const geomBox = child.geometry.boundingBox.clone();
-          const childToTarget = child.matrixWorld.clone().premultiply(inverseTarget);
-          geomBox.applyMatrix4(childToTarget);
-          localBox.union(geomBox);
-        }
-      }
-    });
-
-    if (!localBox.isEmpty()) {
-      const center = new THREE.Vector3();
-      localBox.getCenter(center);
-      return center;
-    }
-  }
-
-  // Fallback estimation if node or meshes are not ready
-  if (!item) return new THREE.Vector3(0, 0, 0);
-
-  let h = 0.5;
-  switch (item.type) {
-    case "drawer_g": {
-      const count = item.props?.count || 5;
-      h = Math.max(0.2, count * 0.222);
-      break;
-    }
-    case "pallet":
-      h = 0.15;
-      break;
-    case "ulma_m": {
-      const count = item.props?.boxCount ?? item.props?.count ?? 12;
-      const tiers = Math.ceil(count / 2);
-      h = Math.max(0.2, tiers * 0.36);
-      break;
-    }
-    case "ulma_p": {
-      const count = item.props?.boxCount ?? item.props?.count ?? 24;
-      const tiers = Math.ceil(count / 2);
-      h = Math.max(0.2, tiers * 0.18);
-      break;
-    }
-    case "box": {
-      const count = item.props?.count ?? item.props?.maxHeight ?? 6;
-      h = Math.max(0.2, count * 0.24);
-      break;
-    }
-    case "wall":
-      h = Number(item.props?.height) || 2.5;
-      break;
-    case "bar":
-      h = Number(item.props?.height) || 0.05;
-      break;
-    case "cube":
-      h = Number(item.props?.height) || 1.0;
-      break;
-    default:
-      h = 0.5;
-  }
-
-  return new THREE.Vector3(0, h / 2, 0);
+  return getItemLocalCenterFast(node, item);
 }
 
 /**
@@ -103,9 +37,7 @@ export function getModelWorldCenter(node, item) {
 }
 
 /**
- * Computes the 3D world center of a selection of models.
- * - For 1 model: exact center of that model (X, Y height, Z).
- * - For 2 or more models: exact geometric center between all selected models.
+ * Computes the 3D world center of a selection of models without full mesh traversal.
  */
 export function getSelectionWorldCenter(items, targetRegistry) {
   if (!items || items.length === 0) {
@@ -118,46 +50,42 @@ export function getSelectionWorldCenter(items, targetRegistry) {
     return getModelWorldCenter(node, it);
   }
 
-  const combinedBox = new THREE.Box3();
-  let hasValidMesh = false;
+  _combinedBox.makeEmpty();
+  let hasValid = false;
 
-  items.forEach((it) => {
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
     const node = targetRegistry?.[it.id];
-    if (node) {
-      node.updateMatrixWorld(true);
-      node.traverse((child) => {
-        if (
-          child.isMesh &&
-          child.geometry &&
-          !child.name?.startsWith("__helper") &&
-          !child.userData?.isHelper
-        ) {
-          if (!child.geometry.boundingBox) {
-            child.geometry.computeBoundingBox();
-          }
-          if (child.geometry.boundingBox) {
-            const worldBox = child.geometry.boundingBox.clone();
-            worldBox.applyMatrix4(child.matrixWorld);
-            combinedBox.union(worldBox);
-            hasValidMesh = true;
-          }
-        }
-      });
-    }
-  });
+    computeItemLocalBox(it, node, _localBox);
 
-  if (hasValidMesh && !combinedBox.isEmpty()) {
-    const center = new THREE.Vector3();
-    combinedBox.getCenter(center);
-    return center;
+    if (!_localBox.isEmpty()) {
+      if (node) {
+        node.updateMatrixWorld(true);
+        _localBox.applyMatrix4(node.matrixWorld);
+      } else {
+        const p = it.position || [0, 0, 0];
+        const r = it.rotation || [0, 0, 0];
+        const s = it.scale || [1, 1, 1];
+        _pos.set(p[0] || 0, p[1] || 0, p[2] || 0);
+        _euler.set(r[0] || 0, r[1] || 0, r[2] || 0, "XYZ");
+        _quat.setFromEuler(_euler);
+        _scl.set(s[0] ?? 1, s[1] ?? 1, s[2] ?? 1);
+        _mat.compose(_pos, _quat, _scl);
+        _localBox.applyMatrix4(_mat);
+      }
+      _combinedBox.union(_localBox);
+      hasValid = true;
+    }
   }
 
-  // Fallback if meshes are not yet measurable: average world centers
+  if (hasValid && !_combinedBox.isEmpty()) {
+    return _combinedBox.getCenter(new THREE.Vector3());
+  }
+
   const sum = new THREE.Vector3();
   items.forEach((it) => {
     const node = targetRegistry?.[it.id];
     sum.add(getModelWorldCenter(node, it));
   });
-  sum.divideScalar(items.length);
-  return sum;
+  return sum.divideScalar(items.length);
 }

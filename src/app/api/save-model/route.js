@@ -6,7 +6,7 @@ export async function POST(request) {
   try {
     const formData = await request.formData();
     const file = formData.get("file");
-    const rawFilename = formData.get("filename") || "setor_principal.glb";
+    const rawFilename = formData.get("filename") || "33.glb";
 
     if (!file) {
       return NextResponse.json(
@@ -18,7 +18,7 @@ export async function POST(request) {
     // Sanitize filename and enforce .glb extension
     let filename = String(rawFilename).trim();
     if (!filename || filename === "File name") {
-      filename = "setor_principal.glb";
+      filename = "33.glb";
     }
     // Remove invalid filename characters
     filename = filename.replace(/[^a-zA-Z0-9_\-\.]/g, "_");

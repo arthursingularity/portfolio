@@ -4,7 +4,13 @@ import React, { useState, useEffect, useMemo } from "react";
 import { Icon } from "@iconify/react";
 import ColorPicker from "./ColorPicker";
 
-import { BOX_PALETTE_COLORS, DEFAULT_BOX_COLOR } from "../models/boxConfig";
+import {
+  BOX_PALETTE_COLORS,
+  DEFAULT_BOX_COLOR,
+  MAX_CAIXA_GANCHO_BOXES,
+  CAIXA_GANCHO_PER_LAYER,
+} from "../models/boxConfig";
+import { computeRackLayout } from "../models/RackModel";
 
 export default function ModelProperties({
   item,
@@ -19,7 +25,7 @@ export default function ModelProperties({
   onSeparateItem,
 }) {
   const [boxMultiplier, setBoxMultiplier] = useState(3);
-  const [drawerMultiplier, setDrawerMultiplier] = useState(2);
+  const [drawerMultiplier, setDrawerMultiplier] = useState(4);
   const [localName, setLocalName] = useState(item?.name || "");
   const [drawerDividersInput, setDrawerDividersInput] = useState(
     item?.props?.dividers !== undefined ? item.props.dividers : 1
@@ -38,21 +44,35 @@ export default function ModelProperties({
     return Boolean(item.props?.connectedLeft || item.props?.connectedRight);
   }, [item, items]);
 
-  const isDrawerMultiplied = useMemo(() => {
-    if (!item || item.type !== "drawer_g") return false;
-    if (item.props?.isMultiplied || item.isMultiplied) return true;
+  const currentDrawerColumns = useMemo(() => {
+    if (!item || item.type !== "drawer_g" || !Array.isArray(items)) return 4;
     const gid = item.groupId || item.props?.groupId;
-    if (gid && Array.isArray(items)) {
-      const groupCount = items.filter(
-        (it) => it.type === "drawer_g" && (it.groupId === gid || it.props?.groupId === gid)
-      ).length;
-      if (groupCount > 5) return true;
-    }
-    return false;
+    const pid = item.parentFolderId || item.props?.parentFolderId;
+    const groupDrawers = items.filter(
+      (it) =>
+        it.type === "drawer_g" &&
+        ((gid && (it.groupId === gid || it.props?.groupId === gid)) ||
+          (pid && (it.parentFolderId === pid || it.props?.parentFolderId === pid)) ||
+          it.id === item.id)
+    );
+    if (groupDrawers.length === 0) return 1;
+
+    const rot = item.rotation || [0, 0, 0];
+    const cosY = Math.cos(rot[1] || 0);
+    const sinY = Math.sin(rot[1] || 0);
+    const projections = [];
+    groupDrawers.forEach((it) => {
+      const proj = (it.position?.[0] ?? 0) * cosY - (it.position?.[2] ?? 0) * sinY;
+      if (!projections.some((p) => Math.abs(p - proj) < 0.15)) {
+        projections.push(proj);
+      }
+    });
+    return Math.min(4, Math.max(1, projections.length || 1));
   }, [item, items]);
 
   const [prevItemId, setPrevItemId] = useState(item?.id);
   const [prevItemName, setPrevItemName] = useState(item?.name);
+  const [prevDrawerCols, setPrevDrawerCols] = useState(currentDrawerColumns);
 
   const getDrawerActiveOption = (targetItem) => {
     if (!targetItem || targetItem.type !== "drawer_g") return "0";
@@ -73,11 +93,17 @@ export default function ModelProperties({
     return getDrawerActiveOption(item);
   }, [item]);
 
-  if (item?.id !== prevItemId || (item?.name && item.name !== prevItemName && localName === prevItemName)) {
+  if (
+    item?.id !== prevItemId ||
+    currentDrawerColumns !== prevDrawerCols ||
+    (item?.name && item.name !== prevItemName && localName === prevItemName)
+  ) {
     setPrevItemId(item?.id);
     setPrevItemName(item?.name);
+    setPrevDrawerCols(currentDrawerColumns);
     setLocalName(item?.name || "");
     if (item?.type === "drawer_g") {
+      setDrawerMultiplier(currentDrawerColumns);
       const activeOpt = getDrawerActiveOption(item);
       const initialQty = activeOpt === "2_long" || activeOpt === "cross" ? 2 : activeOpt === "1" ? 1 : 0;
       setDrawerDividersInput(
@@ -241,9 +267,20 @@ export default function ModelProperties({
         {/* ─── Propriedades do Pallet ─── */}
         {/* ─── Propriedades do Pallet ─── */}
         {item.type === "pallet" && (() => {
-          const boxType = item.props?.boxType || "branca";
-          const maxBoxes = boxType === "ulma_m" ? 12 : boxType === "ulma_p" ? 24 : 30;
-          const boxesPerTier = boxType === "branca" ? 5 : 2;
+          const boxType = item.props?.boxType || "plastica";
+          const getMaxBoxesForType = (type) => {
+            if (type === "ulma_m") return 12;
+            if (type === "ulma_p") return 24;
+            if (type === "caixa_gancho") return MAX_CAIXA_GANCHO_BOXES || 250;
+            return 30;
+          };
+          const maxBoxes = getMaxBoxesForType(boxType);
+          const boxesPerTier =
+            boxType === "plastica"
+              ? 5
+              : boxType === "caixa_gancho"
+                ? (CAIXA_GANCHO_PER_LAYER || 25)
+                : 2;
 
           const currentBoxes =
             item.props?.boxCount !== undefined && item.props?.boxCount !== ""
@@ -252,12 +289,12 @@ export default function ModelProperties({
           const numBoxes = Math.min(maxBoxes, Math.max(0, parseInt(currentBoxes, 10) || 0));
           const layers = Math.ceil(numBoxes / boxesPerTier);
           const tierWord =
-            boxType === "branca"
+            boxType === "plastica" || boxType === "caixa_gancho"
               ? (layers === 1 ? "camada" : "camadas")
               : (layers === 1 ? "andar" : "andares");
 
           const handleBoxTypeChange = (newType) => {
-            const newMax = newType === "ulma_m" ? 12 : newType === "ulma_p" ? 24 : 30;
+            const newMax = getMaxBoxesForType(newType);
             const currentNum = parseInt(item.props?.boxCount, 10) || 0;
             onUpdateProps(item.id, {
               boxType: newType,
@@ -288,49 +325,98 @@ export default function ModelProperties({
             boxType === "ulma_m"
               ? [0, 2, 4, 6, 8, 10, 12]
               : boxType === "ulma_p"
-              ? [0, 4, 8, 12, 16, 20, 24]
-              : [0, 5, 10, 15, 20, 25, 30];
+                ? [0, 4, 8, 12, 16, 20, 24]
+                : boxType === "caixa_gancho"
+                  ? [0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250]
+                  : [0, 5, 10, 15, 20, 25, 30];
+
+          const addressType =
+            item.props?.addressType === "F" ||
+            String(item.props?.addressType || "").toLowerCase() === "fixo"
+              ? "F"
+              : "D";
 
           return (
             <div className="flex flex-col gap-3">
+              {/* Seletor de Tipo de Endereço (Fixo ou Dinâmico) */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] text-neutral-400 font-medium">
+                    Tipo de endereço
+                  </span>
+                  <span className="text-[11px] font-mono text-neutral-400">
+                    {addressType === "F" ? "F (Fixo)" : "D (Dinâmico)"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1 bg-[#121214] p-0.5 rounded border border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateProps(item.id, { addressType: "F" })}
+                    className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${addressType === "F"
+                        ? "bg-white text-black font-semibold shadow-xs"
+                        : "text-white/60 hover:text-white hover:bg-white/[0.04]"
+                      }`}
+                  >
+                    Fixo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateProps(item.id, { addressType: "D" })}
+                    className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${addressType === "D"
+                        ? "bg-white text-black font-semibold shadow-xs"
+                        : "text-white/60 hover:text-white hover:bg-white/[0.04]"
+                      }`}
+                  >
+                    Dinâmico
+                  </button>
+                </div>
+              </div>
+
               {/* Seletor de Tipo de Caixa */}
               <div className="flex flex-col gap-1.5">
                 <span className="text-[12px] text-neutral-400 font-medium">
                   Tipo de Caixa
                 </span>
-                <div className="grid grid-cols-3 gap-1 bg-[#121214] p-0.5 rounded border border-white/[0.08]">
+                <div className="grid grid-cols-2 gap-1 bg-[#121214] p-0.5 rounded border border-white/[0.08]">
                   <button
                     type="button"
-                    onClick={() => handleBoxTypeChange("branca")}
-                    className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${
-                      boxType === "branca"
+                    onClick={() => handleBoxTypeChange("plastica")}
+                    className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${boxType === "plastica"
                         ? "bg-white text-black font-semibold shadow-xs"
                         : "text-white/60 hover:text-white hover:bg-white/[0.04]"
-                    }`}
+                      }`}
                   >
-                    Caixa Branca
+                    Caixa Plástica
                   </button>
                   <button
                     type="button"
                     onClick={() => handleBoxTypeChange("ulma_m")}
-                    className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${
-                      boxType === "ulma_m"
+                    className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${boxType === "ulma_m"
                         ? "bg-white text-black font-semibold shadow-xs"
                         : "text-white/60 hover:text-white hover:bg-white/[0.04]"
-                    }`}
+                      }`}
                   >
                     Ulma M
                   </button>
                   <button
                     type="button"
                     onClick={() => handleBoxTypeChange("ulma_p")}
-                    className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${
-                      boxType === "ulma_p"
+                    className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${boxType === "ulma_p"
                         ? "bg-white text-black font-semibold shadow-xs"
                         : "text-white/60 hover:text-white hover:bg-white/[0.04]"
-                    }`}
+                      }`}
                   >
                     Ulma P
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleBoxTypeChange("caixa_gancho")}
+                    className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${boxType === "caixa_gancho"
+                        ? "bg-white text-black font-semibold shadow-xs"
+                        : "text-white/60 hover:text-white hover:bg-white/[0.04]"
+                      }`}
+                  >
+                    Caixa Gancho
                   </button>
                 </div>
               </div>
@@ -409,11 +495,13 @@ export default function ModelProperties({
                 {/* Presets Rápidos por Nível / Camada */}
                 <div className="flex flex-col gap-1 pt-1">
                   <span className="text-[10px] text-neutral-500 font-mono">
-                    {boxType === "branca"
+                    {boxType === "plastica"
                       ? "Atalhos por Camada (5 caixas / nível):"
-                      : "Atalhos por Andar (2 caixas / nível):"}
+                      : boxType === "caixa_gancho"
+                        ? "Atalhos por Camada (25 caixas / nível):"
+                        : "Atalhos por Andar (2 caixas / nível):"}
                   </span>
-                  <div className="grid grid-cols-7 gap-1">
+                  <div className={`grid gap-1 ${boxType === "caixa_gancho" ? "grid-cols-6" : "grid-cols-7"}`}>
                     {presets.map((preset) => {
                       const isActive = numBoxes === preset;
                       const levelNum = preset / boxesPerTier;
@@ -422,11 +510,10 @@ export default function ModelProperties({
                           key={preset}
                           type="button"
                           onClick={() => handleBoxCountChange(preset)}
-                          className={`py-1 rounded border text-[11px] font-mono tabular-nums cursor-pointer ${
-                            isActive
+                          className={`py-1 rounded border text-[11px] font-mono tabular-nums cursor-pointer ${isActive
                               ? "bg-white border-white text-black font-semibold shadow-xs"
                               : "bg-[#121214] border-white/[0.08] text-white/60 hover:text-white hover:border-white/25"
-                          }`}
+                            }`}
                           title={`${preset} caixas (${levelNum} ${levelNum === 1 ? tierWord : tierWord})`}
                         >
                           {preset}
@@ -440,20 +527,22 @@ export default function ModelProperties({
               {/* Linha divisória */}
               <div className="h-[1px] w-auto bg-neutral-700/70 my-0.5" />
 
-              {/* ─── Cor das Caixas do Pallet (Apenas Caixa Branca) ─── */}
-              {boxType === "branca" ? (
+              {/* ─── Cor das Caixas do Pallet (Apenas Caixa plastica) ─── */}
+              {boxType === "plastica" ? (
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[12px] text-neutral-400 font-medium">
                       Cor das Caixas
                     </span>
                     <span className="text-[11px] font-mono text-neutral-400 tabular-nums uppercase">
-                      {selectedColorDef ? selectedColorDef.name : currentBoxColor}
+                      {selectedColorDef
+                        ? `${selectedColorDef.name} (${selectedColorDef.code})`
+                        : currentBoxColor}
                     </span>
                   </div>
 
                   {/* Presets Rápidos de Cores das Caixas */}
-                  <div className="grid grid-cols-6 gap-1.5">
+                  <div className="grid grid-cols-4 gap-1.5">
                     {BOX_PALETTE_COLORS.map((c) => {
                       const isSelected =
                         currentBoxColor.toUpperCase() === c.hex.toUpperCase();
@@ -461,15 +550,14 @@ export default function ModelProperties({
                         <button
                           key={c.id}
                           type="button"
-                          title={`${c.name} (${c.hex})`}
+                          title={`${c.name} (${c.code})`}
                           onClick={() =>
                             onUpdateProps(item.id, { boxColor: c.hex })
                           }
-                          className={`h-7 rounded border cursor-pointer flex items-center justify-center relative ${
-                            isSelected
+                          className={`h-7 rounded border cursor-pointer flex items-center justify-center relative ${isSelected
                               ? "border-white ring-1 ring-white scale-[1.03]"
                               : "border-white/10 hover:border-white/40 opacity-80 hover:opacity-100"
-                          }`}
+                            }`}
                           style={{ backgroundColor: c.hex }}
                         />
                       );
@@ -479,6 +567,174 @@ export default function ModelProperties({
               ) : (
                 <></>
               )}
+            </div>
+          );
+        })()}
+
+        {/* ─── Propriedades do Porta-Paletes ─── */}
+        {item.type === "rack" && (() => {
+          const rackProps = item.props || {};
+          const levels = Math.min(6, Math.max(1, parseInt(rackProps.levels, 10) || 3));
+          const quantity = Math.min(
+            50,
+            Math.max(1, parseInt(rackProps.quantity, 10) || 1)
+          );
+          const palletsPerLevel = Math.min(
+            3,
+            Math.max(1, parseInt(rackProps.palletsPerLevel, 10) || 2)
+          );
+          const scenePallets = items.filter(
+            (it) =>
+              it.type === "pallet" &&
+              (!it.hidden || (it.rackId || it.props?.rackId) === item.id)
+          );
+          const rackLayout = computeRackLayout(
+            rackProps,
+            item.position,
+            item.rotation,
+            scenePallets,
+            item.id
+          );
+
+          const updateQuantity = (nextQty) => {
+            const clamped = Math.min(50, Math.max(1, parseInt(nextQty, 10) || 1));
+            onUpdateProps(item.id, { quantity: clamped });
+          };
+
+          return (
+            <div className="flex flex-col gap-3">
+              {/* Quantidade de Niveis */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] text-neutral-400">Níveis</span>
+                  <span className="text-[11px] font-mono text-neutral-500">
+                    {rackLayout.totalHeight.toFixed(2)} m alt.
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {[1, 2, 3, 4, 5].map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => onUpdateProps(item.id, { levels: lvl })}
+                      className={`py-1.5 text-[11px] rounded border cursor-pointer transition-colors ${
+                        levels === lvl
+                          ? "bg-white text-black border-white font-semibold"
+                          : "bg-[#121214] border-white/[0.08] text-neutral-400 hover:border-white/25 hover:text-neutral-200"
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Pallets por Nivel */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] text-neutral-400">
+                    Pallets por Nível
+                  </span>
+                  <span className="text-[11px] font-mono text-neutral-500">
+                    {quantity * palletsPerLevel} pallets/nível
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {[1, 2, 3].map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() =>
+                        onUpdateProps(item.id, { palletsPerLevel: count })
+                      }
+                      className={`py-1.5 text-[11px] rounded border cursor-pointer transition-colors ${
+                        palletsPerLevel === count
+                          ? "bg-white text-black border-white font-semibold"
+                          : "bg-[#121214] border-white/[0.08] text-neutral-400 hover:border-white/25 hover:text-neutral-200"
+                      }`}
+                    >
+                      {count} {count === 1 ? "Pallet" : "Pallets"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Quantidade de Porta-Paletes (lado a lado no mesmo objeto) */}
+              <div className="flex flex-col gap-1.5 pt-2 border-t border-white/[0.06]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] text-neutral-400">
+                    Qtd. Porta-Paletes
+                  </span>
+                  <span className="text-[11px] font-mono text-neutral-500">
+                    {rackLayout.totalWidth.toFixed(2)} m larg.
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateQuantity(quantity - 1)}
+                    disabled={quantity <= 1}
+                    className="w-8 h-7 flex items-center justify-center rounded border border-white/[0.08] bg-[#121214] text-neutral-300 hover:border-white/25 disabled:opacity-40 cursor-pointer text-xs"
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    min="1"
+                    max="50"
+                    step="1"
+                    value={quantity}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      if (!Number.isNaN(val)) updateQuantity(val);
+                    }}
+                    className="flex-1 h-7 bg-[#121214] border border-white/[0.08] focus:border-white/25 rounded px-2 text-center text-xs font-mono text-neutral-100 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => updateQuantity(quantity + 1)}
+                    disabled={quantity >= 50}
+                    className="w-8 h-7 flex items-center justify-center rounded border border-white/[0.08] bg-[#121214] text-neutral-300 hover:border-white/25 disabled:opacity-40 cursor-pointer text-xs"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              {/* Resumo automatico por nivel */}
+              <div className="flex flex-col gap-1.5 pt-2 border-t border-white/[0.06]">
+                <span className="text-[12px] text-neutral-400">
+                  Níveis (Pallets Gerados)
+                </span>
+                <div className="flex flex-col divide-y divide-white/[0.06] rounded-md border border-white/[0.08] bg-[#0a0a0a]">
+                  {rackLayout.levelsData.map((lvl) => (
+                    <div
+                      key={lvl.index}
+                      className="flex items-center justify-between px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-neutral-200">
+                          Nível {lvl.levelNumber}
+                        </span>
+                        <span className="font-mono text-neutral-500">
+                          Y {((item.position?.[1] || 0) + lvl.surfaceY).toFixed(2)}m
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono ${
+                          lvl.hasCustomLoad
+                            ? "text-emerald-400"
+                            : "text-neutral-500"
+                        }`}
+                      >
+                        {lvl.hasCustomLoad
+                          ? `${lvl.detectedCount}p · máx ${lvl.maxPalletHeight.toFixed(2)}m`
+                          : `${lvl.detectedCount}p · vazio`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           );
         })()}
@@ -993,6 +1249,286 @@ export default function ModelProperties({
           </div>
         )}
 
+        {/* ─── Propriedades da Mesa ─── */}
+        {item.type === "table" && (
+          <div className="flex flex-col gap-3">
+            {/* Dimensões da Mesa */}
+            <div className="flex flex-col gap-2">
+              <span className="text-[12px] text-neutral-400">
+                Dimensões da Mesa
+              </span>
+
+              <div className="grid grid-cols-3 gap-2">
+                {/* Largura X */}
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-400">
+                    Largura (X)
+                  </span>
+                  <div className="flex items-center bg-[#121214] border border-white/[0.08] focus-within:border-white/25 rounded-md px-2 py-1 text-xs">
+                    <input
+                      type="number"
+                      min="0.3"
+                      max="20"
+                      step="0.05"
+                      value={
+                        item.props.width !== undefined ? item.props.width : 1.4
+                      }
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        onUpdateProps(item.id, {
+                          width: isNaN(val) ? "" : Math.max(0.3, val),
+                        });
+                      }}
+                      className="w-full bg-transparent text-white outline-none font-mono"
+                      placeholder="1.4"
+                    />
+                    <span className="text-[10px] text-neutral-500 font-mono ml-1">
+                      m
+                    </span>
+                  </div>
+                </div>
+
+                {/* Altura Y */}
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-400">
+                    Altura (Y)
+                  </span>
+                  <div className="flex items-center bg-[#121214] border border-white/[0.08] focus-within:border-white/25 rounded-md px-2 py-1 text-xs">
+                    <input
+                      type="number"
+                      min="0.2"
+                      max="5"
+                      step="0.05"
+                      value={
+                        item.props.height !== undefined
+                          ? item.props.height
+                          : 0.75
+                      }
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        onUpdateProps(item.id, {
+                          height: isNaN(val) ? "" : Math.max(0.2, val),
+                        });
+                      }}
+                      className="w-full bg-transparent text-white outline-none font-mono"
+                      placeholder="0.75"
+                    />
+                    <span className="text-[10px] text-neutral-500 font-mono ml-1">
+                      m
+                    </span>
+                  </div>
+                </div>
+
+                {/* Comprimento Z */}
+                <div className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-400">
+                    Compr. (Z)
+                  </span>
+                  <div className="flex items-center bg-[#121214] border border-white/[0.08] focus-within:border-white/25 rounded-md px-2 py-1 text-xs">
+                    <input
+                      type="number"
+                      min="0.3"
+                      max="20"
+                      step="0.05"
+                      value={
+                        item.props.depth !== undefined ? item.props.depth : 0.75
+                      }
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        onUpdateProps(item.id, {
+                          depth: isNaN(val) ? "" : Math.max(0.3, val),
+                        });
+                      }}
+                      className="w-full bg-transparent text-white outline-none font-mono"
+                      placeholder="0.75"
+                    />
+                    <span className="text-[10px] text-neutral-500 font-mono ml-1">
+                      m
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Altura / Espessura da Placa */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] text-neutral-400">
+                  Altura da Placa
+                </span>
+                <span className="text-[11px] font-mono text-neutral-400 tabular-nums">
+                  {Number(item.props.topThickness ?? 0.03).toFixed(3)} m
+                </span>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1">
+                {[
+                  { label: "Fina", val: 0.015 },
+                  { label: "Mediana", val: 0.03 },
+                  { label: "Grossa", val: 0.06 },
+                  { label: "Extra", val: 0.1 },
+                ].map((opt) => {
+                  const isMatch =
+                    Math.abs((Number(item.props.topThickness) || 0.03) - opt.val) <
+                    0.002;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() =>
+                        onUpdateProps(item.id, { topThickness: opt.val })
+                      }
+                      className={`py-1 px-1 rounded border text-[10px] font-mono cursor-pointer ${
+                        isMatch
+                          ? "bg-white text-black border-white font-semibold"
+                          : "bg-[#121214] border-white/[0.08] text-white/70 hover:text-white hover:border-white/25"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center bg-[#121214] border border-white/[0.08] focus-within:border-white/25 rounded-md px-2 py-1 text-xs">
+                <span className="text-[10px] text-neutral-400 mr-2">
+                  Espessura:
+                </span>
+                <input
+                  type="number"
+                  min="0.01"
+                  max="0.5"
+                  step="0.005"
+                  value={
+                    item.props.topThickness !== undefined
+                      ? item.props.topThickness
+                      : 0.03
+                  }
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    onUpdateProps(item.id, {
+                      topThickness: isNaN(val) ? "" : Math.max(0.01, val),
+                    });
+                  }}
+                  className="w-full bg-transparent text-white outline-none font-mono text-right"
+                  placeholder="0.03"
+                />
+                <span className="text-[10px] text-neutral-500 font-mono ml-1">
+                  m
+                </span>
+              </div>
+            </div>
+
+            {/* Linha divisória */}
+            <div className="h-[1px] w-auto bg-neutral-700/70" />
+
+            {/* Exibir Computador na Mesa */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] text-neutral-400">
+                  Computador na Mesa
+                </span>
+                <span className="text-[11px] font-mono text-neutral-400">
+                  {item.props.showComputer ? "Ativo" : "Desativado"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateProps(item.id, {
+                    showComputer: !item.props.showComputer,
+                  })
+                }
+                className={`w-full flex items-center justify-center gap-2 py-1.5 px-3 rounded-md border text-xs font-medium cursor-pointer transition-colors ${
+                  item.props.showComputer
+                    ? "bg-white text-black border-white font-semibold"
+                    : "bg-[#121214] border-white/[0.08] text-white/80 hover:text-white hover:border-white/25 hover:bg-white/[0.04]"
+                }`}
+              >
+                <Icon icon="lucide:monitor" className="text-[14px]" />
+                <span>
+                  {item.props.showComputer
+                    ? "Ocultar Computador"
+                    : "Exibir Computador"}
+                </span>
+              </button>
+            </div>
+
+            {/* Exibir Cadeira na Mesa */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] text-neutral-400">
+                  Cadeira na Mesa
+                </span>
+                <span className="text-[11px] font-mono text-neutral-400">
+                  {item.props.showChair ? "Ativo" : "Desativado"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateProps(item.id, {
+                    showChair: !item.props.showChair,
+                  })
+                }
+                className={`w-full flex items-center justify-center gap-2 py-1.5 px-3 rounded-md border text-xs font-medium cursor-pointer transition-colors ${
+                  item.props.showChair
+                    ? "bg-white text-black border-white font-semibold"
+                    : "bg-[#121214] border-white/[0.08] text-white/80 hover:text-white hover:border-white/25 hover:bg-white/[0.04]"
+                }`}
+              >
+                <Icon icon="lucide:armchair" className="text-[14px]" />
+                <span>
+                  {item.props.showChair
+                    ? "Ocultar Cadeira"
+                    : "Exibir Cadeira"}
+                </span>
+              </button>
+            </div>
+
+            {/* Linha divisória */}
+            <div className="h-[1px] w-auto bg-neutral-700/70" />
+
+            {/* Cor da Placa da Mesa */}
+            <div className="flex flex-col gap-2">
+              <span className="text-[12px] text-neutral-400">
+                Cor da Placa
+              </span>
+
+              <div className="flex gap-1.5 mb-1">
+                {[
+                  { name: "Branca (Padrão)", hex: "#ffffff" },
+                  { name: "Cinza Claro", hex: "#d4d4d8" },
+                  { name: "Madeira", hex: "#c49a67" },
+                  { name: "Grafite", hex: "#3f3f46" },
+                  { name: "Preta", hex: "#18181b" },
+                ].map((c) => (
+                  <button
+                    key={c.hex}
+                    type="button"
+                    title={c.name}
+                    onClick={() => onUpdateProps(item.id, { color: c.hex })}
+                    className={`w-5 h-5 rounded border cursor-pointer ${
+                      (item.props.color || "#ffffff").toLowerCase() ===
+                      c.hex.toLowerCase()
+                        ? "border-white ring-1 ring-white"
+                        : "border-white/20 hover:border-white/60"
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                  />
+                ))}
+              </div>
+
+              <ColorPicker
+                color={item.props.color || "#ffffff"}
+                onChange={(newColor) =>
+                  onUpdateProps(item.id, { color: newColor })
+                }
+              />
+            </div>
+          </div>
+        )}
+
         {item.type === "floor" && (
           <div className="flex flex-col gap-2">
             {/* Direct numeric inputs for Largura (X) and Comprimento (Z) */}
@@ -1004,16 +1540,16 @@ export default function ModelProperties({
                 <div className="flex items-center bg-[#121214] border border-white/[0.08] focus-within:border-white/25 rounded-md px-2 py-1 text-xs">
                   <input
                     type="number"
-                    min="1"
+                    min="0.1"
                     max="500"
-                    step="0.5"
+                    step="0.05"
                     value={
                       item.props.width !== undefined ? item.props.width : 10
                     }
                     onChange={(e) => {
                       const val = parseFloat(e.target.value);
                       onUpdateProps(item.id, {
-                        width: isNaN(val) ? "" : Math.max(0.5, val),
+                        width: isNaN(val) ? "" : Math.max(0.1, val),
                       });
                     }}
                     className="w-full bg-transparent text-white outline-none font-mono"
@@ -1032,16 +1568,16 @@ export default function ModelProperties({
                 <div className="flex items-center bg-[#121214] border border-white/[0.08] focus-within:border-white/25 rounded-md px-2 py-1 text-xs">
                   <input
                     type="number"
-                    min="1"
+                    min="0.1"
                     max="500"
-                    step="0.5"
+                    step="0.05"
                     value={
                       item.props.depth !== undefined ? item.props.depth : 10
                     }
                     onChange={(e) => {
                       const val = parseFloat(e.target.value);
                       onUpdateProps(item.id, {
-                        depth: isNaN(val) ? "" : Math.max(0.5, val),
+                        depth: isNaN(val) ? "" : Math.max(0.1, val),
                       });
                     }}
                     className="w-full bg-transparent text-white outline-none font-mono"
@@ -1174,8 +1710,51 @@ export default function ModelProperties({
               onUpdateProps(item.id, { boxColors: next });
             };
 
+            const boxAddressType =
+              item.props?.addressType === "D" ||
+              String(item.props?.addressType || "").toLowerCase() === "dinamico"
+                ? "D"
+                : "F";
+
             return (
               <div className="flex flex-col space-y-3.5">
+                {/* Tipo de Endereço (Fixo ou Dinâmico) */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12px] text-neutral-400 font-medium">
+                      Tipo de endereço
+                    </span>
+                    <span className="text-[11px] font-mono text-neutral-400">
+                      {boxAddressType === "F" ? "F (Fixo)" : "D (Dinâmico)"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 bg-[#121214] p-0.5 rounded border border-white/[0.08]">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateProps(item.id, { addressType: "F" })}
+                      className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${boxAddressType === "F"
+                          ? "bg-white text-black font-semibold shadow-xs"
+                          : "text-white/60 hover:text-white hover:bg-white/[0.04]"
+                        }`}
+                    >
+                      Fixo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateProps(item.id, { addressType: "D" })}
+                      className={`py-1.5 px-1 rounded text-[11px] font-medium cursor-pointer text-center ${boxAddressType === "D"
+                          ? "bg-white text-black font-semibold shadow-xs"
+                          : "text-white/60 hover:text-white hover:bg-white/[0.04]"
+                        }`}
+                    >
+                      Dinâmico
+                    </button>
+                  </div>
+                </div>
+
+                {/* Linha divisória */}
+                <div className="h-[1px] w-auto bg-neutral-700/70" />
+
                 {/* Altura / Quantidade de Caixas */}
                 <div className="flex flex-col space-y-2">
                   <span className="text-[12px] text-neutral-400">
@@ -1341,8 +1920,8 @@ export default function ModelProperties({
                           : "Multiplicar colunas"
                       }
                       className={`h-[27px] rounded px-2 text-xs font-medium ${isBoxMultiplied
-                          ? "bg-neutral-800 text-neutral-500 opacity-40 cursor-not-allowed border border-white/[0.04]"
-                          : "bg-primary-300 text-black buttonHover"
+                        ? "bg-neutral-800 text-neutral-500 opacity-40 cursor-not-allowed border border-white/[0.04]"
+                        : "bg-primary-300 text-black buttonHover"
                         }`}
                     >
                       Multiplicar
@@ -1508,7 +2087,7 @@ export default function ModelProperties({
             );
           })()}
 
-        {/* ─── Propriedades da Gaveta G ─── */}
+        {/* ─── Propriedades da GAVETA GG ─── */}
         {item.type === "drawer_g" && (
           <div className="flex flex-col gap-3">
             {/* Informações do Nível */}
@@ -1555,33 +2134,21 @@ export default function ModelProperties({
             {/* Linha divisória */}
             <div className="h-[1px] w-auto bg-neutral-700/70" />
 
-            {/* Multiplicar Colunas */}
+            {/* Alterar Colunas da Prateleira G (Máximo 4 colunas) */}
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[12px] text-neutral-400">
-                  Multiplicar Colunas
-                </span>
-                <span className="text-[11px] font-mono text-neutral-400">
-                  {isDrawerMultiplied
-                    ? "Já multiplicado"
-                    : drawerMultiplier
-                      ? `${drawerMultiplier} colunas (${drawerMultiplier * 5} gavetas)`
-                      : ""}
+                  Colunas da Prateleira (Máx 4)
                 </span>
               </div>
 
-              {/* Multiplicação Customizada */}
               <div className="flex items-center space-x-2">
-                <div
-                  className={`flex items-center bg-[#121214] border border-white/[0.08] rounded-md px-2 text-[11px] w-full  ${isDrawerMultiplied ? "opacity-35 cursor-not-allowed" : ""
-                    }`}
-                >
-                  <span className="text-[10px] text-neutral-400">Quantidade:</span>
+                <div className="flex items-center bg-[#121214] rounded-md pl-2 text-[11px] w-[140px]">
+                  <span className="text-[10px] text-neutral-400">Colunas (1–4):</span>
                   <input
                     type="number"
                     min="1"
-                    max="100"
-                    disabled={isDrawerMultiplied}
+                    max="4"
                     value={drawerMultiplier}
                     onChange={(e) => {
                       const raw = e.target.value;
@@ -1591,37 +2158,33 @@ export default function ModelProperties({
                       }
                       const val = parseInt(raw, 10);
                       if (!isNaN(val)) {
-                        setDrawerMultiplier(Math.min(100, val));
+                        setDrawerMultiplier(Math.min(4, Math.max(1, val)));
                       }
                     }}
                     onBlur={() => {
                       if (!drawerMultiplier || Number(drawerMultiplier) < 1) {
                         setDrawerMultiplier(1);
+                      } else if (Number(drawerMultiplier) > 4) {
+                        setDrawerMultiplier(4);
                       }
                     }}
-                    className="w-full h-[27px] bg-transparent text-white outline-none font-mono text-right [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:cursor-not-allowed"
+                    className="w-[50px] h-[27px] bg-transparent text-white outline-none font-mono text-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                 </div>
                 <button
                   type="button"
-                  disabled={isDrawerMultiplied}
-                  onClick={() =>
-                    onMultiplyColumns?.(
-                      item.id,
-                      Math.max(1, Number(drawerMultiplier) || 1),
-                    )
-                  }
-                  title={
-                    isDrawerMultiplied
-                      ? "Esta estante já foi multiplicada"
-                      : "Multiplicar colunas"
-                  }
-                  className={`h-[27px] rounded px-2 text-xs font-medium  ${isDrawerMultiplied
-                      ? "bg-neutral-800 text-neutral-500 opacity-40 cursor-not-allowed border border-white/[0.04]"
-                      : "bg-primary-300 text-black buttonHover"
-                    }`}
+                  onClick={() => {
+                    const nextCols = Math.min(
+                      4,
+                      Math.max(1, Number(drawerMultiplier) || currentDrawerColumns)
+                    );
+                    setDrawerMultiplier(nextCols);
+                    onMultiplyColumns?.(item.id, nextCols);
+                  }}
+                  title="Alterar quantidade de colunas da Prateleira G (máximo 4)"
+                  className="h-[27px] rounded px-2.5 text-xs font-medium bg-white text-black hover:bg-neutral-200 cursor-pointer transition-colors shrink-0"
                 >
-                  Multiplicar
+                  Alterar
                 </button>
               </div>
             </div>
@@ -1633,10 +2196,10 @@ export default function ModelProperties({
             <div className="flex flex-col gap-2.5">
               <div className="flex items-center justify-between text-[12px] text-neutral-400 font-medium">
                 <span>
-                    Número de Vagas
+                  Número de Vagas
                 </span>
                 <span>
-                    C/ Divisória
+                  C/ Divisória
                 </span>
               </div>
 
@@ -1654,11 +2217,10 @@ export default function ModelProperties({
                       key={opt.key}
                       type="button"
                       onClick={() => handleApplyDrawerDividerOption(opt.key)}
-                      className={`flex flex-col items-center justify-center py-1.5 px-2 rounded border cursor-pointer transition-colors ${
-                        isSelected
+                      className={`flex flex-col items-center justify-center py-1.5 px-2 rounded border cursor-pointer transition-colors ${isSelected
                           ? "bg-white text-black border-white font-medium shadow-xs"
                           : "bg-[#121214] border-white/[0.08] text-white/70 hover:text-white hover:border-white/25 hover:bg-white/[0.04]"
-                      }`}
+                        }`}
                       title={`${opt.label} - ${opt.desc}`}
                     >
                       <span className="text-[11px] font-mono leading-tight">{opt.label}</span>
@@ -1690,7 +2252,7 @@ export default function ModelProperties({
                       key={p.id || idx}
                       className="px-1.5 py-0.5 rounded text-[10px] bg-white/[0.06] border border-white/[0.08] text-neutral-300 font-mono"
                     >
-                      {p.type === "wall" ? "Parede" : p.type === "bar" ? "Barra" : p.type === "cube" ? "Cubo" : p.type === "floor" ? "Piso" : p.type}
+                      {p.type === "wall" ? "Parede" : p.type === "bar" ? "Barra" : p.type === "cube" ? "Cubo" : p.type === "table" ? "Mesa" : p.type === "floor" ? "Piso" : p.type}
                     </span>
                   ))}
                 </div>

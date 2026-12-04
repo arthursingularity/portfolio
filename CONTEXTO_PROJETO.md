@@ -39,7 +39,7 @@ O layout principal divide a tela em uma estrutura vertical com a barra estilo Bl
 +-------------------------------------------------------+------------------------+
 |                                                       | 1. Outliner / Árvore   |
 |                                                       |    (TreeFolderSection) |
-|                                                       |    - setor_principal.glb|
+|                                                       |    - 33.glb|
 |       Cenário 3D Principal (SceneCanvas)              |    - Setor Principal   |
 |       - Cobre altura total (rows 1 e 2)               |    - Lista de Modelos  |
 |       - Câmera isométrica com OrbitControls           |    - Renomeação inline |
@@ -142,7 +142,7 @@ O `BoxModel` é o componente mais customizável do sistema, representando uma co
 
 - O usuário pode selecionar de **0 até 6 caixas**.
 - **Caso 0 caixas:**
-  - O grupo de caixas brancas não é renderizado.
+  - O grupo de caixas plasticas não é renderizado.
   - Apenas o trilho laranja e o varal (se ativos) permanecem visíveis na cena.
   - Se o usuário selecionar 0 e o trilho estiver desativado, o trilho é ativado automaticamente para evitar objeto invisível.
 
@@ -220,7 +220,7 @@ Centraliza todo o estado da aplicação via hook `useSectorState()`:
   - `TransformControls` e planos de controle.
   - Objetos com prefixo `__helper` ou `userData.isHelper`.
   - Bounding boxes de hover/seleção.
-- Nome do arquivo sincronizado com o nome do projeto (ex: `setor_principal.glb`).
+- Nome do arquivo sincronizado com o nome do projeto (ex: `33.glb`).
 
 ---
 

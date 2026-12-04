@@ -1,19 +1,12 @@
 "use client";
 
-import React, { useMemo, useEffect } from "react";
-import * as THREE from "three";
+import React, { useMemo } from "react";
+import { getSharedStandardMaterial } from "./materialCache";
 
 /**
  * CubeModel (Cubo Paramétrico)
- * Componente 3D para renderização de cubo com dimensões e cor customizáveis.
- *
- * Props:
- * - width: Largura / Eixo X [m] (ex: 1.0)
- * - height: Altura / Eixo Y [m] (ex: 1.0)
- * - depth: Comprimento / Eixo Z [m] (ex: 1.0)
- * - color: Cor do cubo (hex, ex: "#3b82f6")
  */
-export default function CubeModel({
+function CubeModel({
   width = 1.0,
   height = 1.0,
   depth = 1.0,
@@ -25,19 +18,13 @@ export default function CubeModel({
 
   const material = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      getSharedStandardMaterial({
         color: color || "#3b82f6",
         roughness: 0.45,
         metalness: 0.15,
       }),
     [color]
   );
-
-  useEffect(() => {
-    return () => {
-      material.dispose();
-    };
-  }, [material]);
 
   return (
     <group position={[0, safeHeight / 2, 0]}>
@@ -47,3 +34,5 @@ export default function CubeModel({
     </group>
   );
 }
+
+export default React.memo(CubeModel);

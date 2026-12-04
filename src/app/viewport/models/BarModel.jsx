@@ -1,19 +1,52 @@
 "use client";
 
-import React, { useMemo, useEffect } from "react";
+import React, { useMemo } from "react";
 import * as THREE from "three";
+import { getSharedStandardMaterial } from "./materialCache";
+
+const barGeoCache = new Map();
+
+function getCachedBarGeometry(safeWidth, safeHeight, safeDepth) {
+  const key = `${safeWidth.toFixed(4)}_${safeHeight.toFixed(4)}_${safeDepth.toFixed(4)}`;
+  if (barGeoCache.has(key)) return barGeoCache.get(key);
+
+  const hw = safeWidth / 2;
+  const hh = safeHeight / 2;
+  const minDim = Math.min(safeWidth, safeHeight);
+  const wallThick = Math.min(minDim * 0.45, Math.max(0.0015, minDim * 0.08));
+  const innerHw = Math.max(0.0005, hw - wallThick);
+  const innerHh = Math.max(0.0005, hh - wallThick);
+
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw, -hh);
+  shape.lineTo(hw, -hh);
+  shape.lineTo(hw, hh);
+  shape.lineTo(-hw, hh);
+  shape.closePath();
+
+  const hole = new THREE.Path();
+  hole.moveTo(-innerHw, -innerHh);
+  hole.lineTo(-innerHw, innerHh);
+  hole.lineTo(innerHw, innerHh);
+  hole.lineTo(innerHw, -innerHh);
+  hole.closePath();
+  shape.holes.push(hole);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    steps: 1,
+    depth: safeDepth,
+    bevelEnabled: false,
+  });
+  geo.translate(0, 0, -safeDepth / 2);
+
+  barGeoCache.set(key, geo);
+  return geo;
+}
 
 /**
  * BarModel (Barra / Tubo Metálico Quadrado - Metalon)
- * Perfil metálico estrutural oco com dimensões e acabamento customizáveis.
- *
- * Props:
- * - width: Largura do perfil metálico [m] (ex: 0.05m = 50mm)
- * - height: Altura do perfil metálico [m] (ex: 0.05m = 50mm)
- * - depth: Comprimento da barra [m] (ex: 2.00m)
- * - color: Cor do acabamento metálico (hex)
  */
-export default function BarModel({
+function BarModel({
   width = 0.05,
   height = 0.05,
   depth = 2.0,
@@ -23,53 +56,14 @@ export default function BarModel({
   const safeHeight = Math.max(0.005, Number(height) || 0.05);
   const safeDepth = Math.max(0.01, Number(depth) || 2.0);
 
-  const geometry = useMemo(() => {
-    const hw = safeWidth / 2;
-    const hh = safeHeight / 2;
-    const minDim = Math.min(safeWidth, safeHeight);
-    // Espessura da chapa do tubo proporcional à bitola
-    const wallThick = Math.min(minDim * 0.45, Math.max(0.0015, minDim * 0.08));
-    const innerHw = Math.max(0.0005, hw - wallThick);
-    const innerHh = Math.max(0.0005, hh - wallThick);
-
-    const shape = new THREE.Shape();
-    // Contorno externo
-    shape.moveTo(-hw, -hh);
-    shape.lineTo(hw, -hh);
-    shape.lineTo(hw, hh);
-    shape.lineTo(-hw, hh);
-    shape.closePath();
-
-    // Orifício oco interno (perfil metalon)
-    const hole = new THREE.Path();
-    hole.moveTo(-innerHw, -innerHh);
-    hole.lineTo(-innerHw, innerHh);
-    hole.lineTo(innerHw, innerHh);
-    hole.lineTo(innerHw, -innerHh);
-    hole.closePath();
-    shape.holes.push(hole);
-
-    const extrudeSettings = {
-      steps: 1,
-      depth: safeDepth,
-      bevelEnabled: false,
-    };
-
-    const geo = new THREE.ExtrudeGeometry(shape, extrudeSettings);
-    // Centraliza o comprimento em Z para rotações e posicionamento simétricos
-    geo.translate(0, 0, -safeDepth / 2);
-    return geo;
-  }, [safeWidth, safeHeight, safeDepth]);
-
-  useEffect(() => {
-    return () => {
-      geometry.dispose();
-    };
-  }, [geometry]);
+  const geometry = useMemo(
+    () => getCachedBarGeometry(safeWidth, safeHeight, safeDepth),
+    [safeWidth, safeHeight, safeDepth]
+  );
 
   const material = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      getSharedStandardMaterial({
         color: color || "#383d42",
         roughness: 0.36,
         metalness: 0.85,
@@ -84,3 +78,5 @@ export default function BarModel({
     </group>
   );
 }
+
+export default React.memo(BarModel);

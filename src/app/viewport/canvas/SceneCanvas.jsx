@@ -1,23 +1,35 @@
 "use client";
 
-import React, { useRef, useState, useEffect, useCallback } from "react";
+import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import * as THREE from "three";
 import { Canvas, useThree } from "@react-three/fiber";
 import { OrbitControls, GizmoHelper, GizmoViewport } from "@react-three/drei";
 import BlenderGrid from "./helpers/BlenderGrid";
 import EditableItem from "./EditableItem";
+import InstancedSceneBatcher from "./InstancedSceneBatcher";
 import BlenderScaleModal from "./helpers/BlenderScaleModal";
 import BlenderGrabModal from "./helpers/BlenderGrabModal";
 import BlenderAxisGuide from "./helpers/BlenderAxisGuide";
 import SelectionGizmo from "./helpers/SelectionGizmo";
 import GroupHoverBoundingBox from "./helpers/GroupHoverBoundingBox";
+import { computeItemLocalBox } from "../state/modelBounds";
+
+const _rectBox = new THREE.Box3();
+const _rectMat = new THREE.Matrix4();
+const _rectPos = new THREE.Vector3();
+const _rectEuler = new THREE.Euler();
+const _rectQuat = new THREE.Quaternion();
+const _rectScl = new THREE.Vector3(1, 1, 1);
+const _rectPt = new THREE.Vector3();
 
 /**
  * Helper component inside Canvas to keep camera, viewport size, and renderer live
  */
-function CameraProjector({ projectorRef }) {
+function CameraProjector({ onProjectorChange }) {
   const { camera, size, gl } = useThree();
-  projectorRef.current = { camera, size, gl };
+  useLayoutEffect(() => {
+    onProjectorChange({ camera, size, gl });
+  }, [onProjectorChange, camera, size, gl]);
   return null;
 }
 
@@ -36,42 +48,54 @@ function getItemsInRect(rect, camera, size, items, targetRegistryRef) {
 
   const matchedIds = [];
 
-  items.forEach((item) => {
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
     // Floor is ignored during box drag to avoid selecting the entire warehouse room
-    if (item.hidden || item.type === "floor") return;
+    if (item.hidden || item.type === "floor") continue;
 
     const node = targetRegistryRef?.current?.[item.id];
-    let corners = [];
+    computeItemLocalBox(item, node, _rectBox);
 
-    if (node) {
-      const box3 = new THREE.Box3().setFromObject(node);
-      if (!box3.isEmpty()) {
-        corners = [
-          new THREE.Vector3(box3.min.x, box3.min.y, box3.min.z),
-          new THREE.Vector3(box3.min.x, box3.min.y, box3.max.z),
-          new THREE.Vector3(box3.min.x, box3.max.y, box3.min.z),
-          new THREE.Vector3(box3.min.x, box3.max.y, box3.max.z),
-          new THREE.Vector3(box3.max.x, box3.min.y, box3.min.z),
-          new THREE.Vector3(box3.max.x, box3.min.y, box3.max.z),
-          new THREE.Vector3(box3.max.x, box3.max.y, box3.min.z),
-          new THREE.Vector3(box3.max.x, box3.max.y, box3.max.z),
-          box3.getCenter(new THREE.Vector3()),
-        ];
+    if (!_rectBox.isEmpty()) {
+      if (node) {
+        node.updateMatrixWorld(true);
+        _rectBox.applyMatrix4(node.matrixWorld);
+      } else {
+        const p = item.position || [0, 0, 0];
+        const r = item.rotation || [0, 0, 0];
+        const s = item.scale || [1, 1, 1];
+        _rectPos.set(p[0] || 0, p[1] || 0, p[2] || 0);
+        _rectEuler.set(r[0] || 0, r[1] || 0, r[2] || 0, "XYZ");
+        _rectQuat.setFromEuler(_rectEuler);
+        _rectScl.set(s[0] ?? 1, s[1] ?? 1, s[2] ?? 1);
+        _rectMat.compose(_rectPos, _rectQuat, _rectScl);
+        _rectBox.applyMatrix4(_rectMat);
       }
-    }
-
-    if (corners.length === 0) {
+    } else {
       const px = item.position[0];
       const py = item.position[1];
       const pz = item.position[2];
-      corners = [
-        new THREE.Vector3(px - 0.35, py, pz - 0.35),
-        new THREE.Vector3(px + 0.35, py, pz + 0.35),
-        new THREE.Vector3(px - 0.35, py + 0.8, pz - 0.35),
-        new THREE.Vector3(px + 0.35, py + 0.8, pz + 0.35),
-        new THREE.Vector3(px, py + 0.4, pz),
-      ];
+      _rectBox.min.set(px - 0.35, py, pz - 0.35);
+      _rectBox.max.set(px + 0.35, py + 0.8, pz + 0.35);
     }
+
+    const bMin = _rectBox.min;
+    const bMax = _rectBox.max;
+    const cx = (bMin.x + bMax.x) * 0.5;
+    const cy = (bMin.y + bMax.y) * 0.5;
+    const cz = (bMin.z + bMax.z) * 0.5;
+
+    const ptCoords = [
+      bMin.x, bMin.y, bMin.z,
+      bMin.x, bMin.y, bMax.z,
+      bMin.x, bMax.y, bMin.z,
+      bMin.x, bMax.y, bMax.z,
+      bMax.x, bMin.y, bMin.z,
+      bMax.x, bMin.y, bMax.z,
+      bMax.x, bMax.y, bMin.z,
+      bMax.x, bMax.y, bMax.z,
+      cx, cy, cz,
+    ];
 
     let minScreenX = Infinity;
     let maxScreenX = -Infinity;
@@ -79,19 +103,19 @@ function getItemsInRect(rect, camera, size, items, targetRegistryRef) {
     let maxScreenY = -Infinity;
     let anyInFront = false;
 
-    corners.forEach((pt) => {
-      const p = pt.clone().project(camera);
-      if (p.z < 1) {
+    for (let c = 0; c < ptCoords.length; c += 3) {
+      _rectPt.set(ptCoords[c], ptCoords[c + 1], ptCoords[c + 2]).project(camera);
+      if (_rectPt.z < 1) {
         anyInFront = true;
       }
-      const sx = ((p.x + 1) * size.width) / 2;
-      const sy = ((-p.y + 1) * size.height) / 2;
+      const sx = ((_rectPt.x + 1) * size.width) / 2;
+      const sy = ((-_rectPt.y + 1) * size.height) / 2;
 
-      minScreenX = Math.min(minScreenX, sx);
-      maxScreenX = Math.max(maxScreenX, sx);
-      minScreenY = Math.min(minScreenY, sy);
-      maxScreenY = Math.max(maxScreenY, sy);
-    });
+      if (sx < minScreenX) minScreenX = sx;
+      if (sx > maxScreenX) maxScreenX = sx;
+      if (sy < minScreenY) minScreenY = sy;
+      if (sy > maxScreenY) maxScreenY = sy;
+    }
 
     if (anyInFront) {
       const overlaps =
@@ -104,7 +128,7 @@ function getItemsInRect(rect, camera, size, items, targetRegistryRef) {
         matchedIds.push(item.id);
       }
     }
-  });
+  }
 
   return matchedIds;
 }
@@ -135,6 +159,7 @@ export default function SceneCanvas({
   controlsRef,
   exportGroupRef,
   targetRegistryRef: externalTargetRegistryRef,
+  projectName = "33",
 }) {
   const containerRef = useRef(null);
   const localControlsRef = useRef(null);
@@ -144,6 +169,9 @@ export default function SceneCanvas({
   const localTargetRegistryRef = useRef({});
   const targetRegistryRef = externalTargetRegistryRef || localTargetRegistryRef;
   const projectorRef = useRef(null);
+  const handleProjectorChange = useCallback((proj) => {
+    projectorRef.current = proj;
+  }, []);
   const dragStateRef = useRef(null);
   const justFinishedBoxDragRef = useRef(false);
 
@@ -157,41 +185,131 @@ export default function SceneCanvas({
   const [scaleInfo, setScaleInfo] = useState(null);
   const [grabInfo, setGrabInfo] = useState(null);
 
-  const selectedItem = items.find((it) => it.id === selectedId);
-  const activeSelectedIds =
-    selectedIds && selectedIds.length > 0
-      ? selectedIds
-      : selectedId
-        ? [selectedId]
-        : [];
-  const activeSelectedItems =
-    selectedItems && selectedItems.length > 0
-      ? selectedItems
-      : selectedItem
-        ? [selectedItem]
-        : [];
+  const { itemById, itemsByGroup, itemsByMultipliedFolder, itemsByRackId } = useMemo(() => {
+    const byId = new Map();
+    const byGid = new Map();
+    const byFid = new Map();
+    const byRackId = new Map();
 
-  const hoveredItem = hoveredId ? items.find((it) => it.id === hoveredId) : null;
-  const hoveredGroupItems = React.useMemo(() => {
-    if (!hoveredItem) return [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it) continue;
+      byId.set(it.id, it);
+      if (it.hidden) continue;
+
+      const rid = it.rackId || it.props?.rackId;
+      if (rid) {
+        let rArr = byRackId.get(rid);
+        if (!rArr) {
+          rArr = [];
+          byRackId.set(rid, rArr);
+        }
+        rArr.push(it);
+      }
+
+      const gid = it.groupId || it.props?.groupId;
+      if (gid) {
+        let arr = byGid.get(gid);
+        if (!arr) {
+          arr = [];
+          byGid.set(gid, arr);
+        }
+        arr.push(it);
+      }
+
+      const fid =
+        it.parentFolderId ||
+        it.props?.parentFolderId ||
+        it.folderId ||
+        it.props?.folderId;
+      if (fid) {
+        let arr = byFid.get(fid);
+        if (!arr) {
+          arr = [];
+          byFid.set(fid, arr);
+        }
+        arr.push(it);
+      }
+    }
+
+    return {
+      itemById: byId,
+      itemsByGroup: byGid,
+      itemsByMultipliedFolder: byFid,
+      itemsByRackId: byRackId,
+    };
+  }, [items]);
+
+  const selectedItem = selectedId ? itemById.get(selectedId) || null : null;
+  const activeSelectedIds = useMemo(
+    () =>
+      selectedIds && selectedIds.length > 0
+        ? selectedIds
+        : selectedId
+          ? [selectedId]
+          : [],
+    [selectedIds, selectedId]
+  );
+  const activeSelectedItems = useMemo(
+    () =>
+      selectedItems && selectedItems.length > 0
+        ? selectedItems
+        : selectedItem
+          ? [selectedItem]
+          : [],
+    [selectedItems, selectedItem]
+  );
+
+  const palletItems = useMemo(
+    () =>
+      items.filter(
+        (it) =>
+          it.type === "pallet" &&
+          (!it.hidden || Boolean(it.rackId || it.props?.rackId))
+      ),
+    [items]
+  );
+
+  const hoveredItem = hoveredId ? itemById.get(hoveredId) || null : null;
+  const hoveredGroupItems = useMemo(() => {
+    if (!hoveredItem || hoveredItem.hidden) return [];
     const gid = hoveredItem.groupId || hoveredItem.props?.groupId;
     const fid = (hoveredItem.isMultiplied || hoveredItem.props?.isMultiplied)
-      ? (hoveredItem.folderId || hoveredItem.props?.folderId)
+      ? (hoveredItem.parentFolderId ||
+        hoveredItem.props?.parentFolderId ||
+        hoveredItem.folderId ||
+        hoveredItem.props?.folderId)
       : null;
 
     if (!gid && !fid) return [];
 
-    const group = items.filter((it) => {
-      if (it.hidden) return false;
-      if (gid && (it.groupId === gid || it.props?.groupId === gid)) return true;
-      if (fid && (it.folderId === fid || it.props?.folderId === fid)) return true;
-      return false;
+    if (gid && !fid) {
+      const g = itemsByGroup.get(gid) || [];
+      return g.length > 1 ? g : [];
+    }
+    if (fid && !gid) {
+      const f = itemsByMultipliedFolder.get(fid) || [];
+      return f.length > 1 ? f : [];
+    }
+
+    const seen = new Set();
+    const combined = [];
+    (itemsByGroup.get(gid) || []).forEach((it) => {
+      if (!seen.has(it.id)) {
+        seen.add(it.id);
+        combined.push(it);
+      }
     });
+    (itemsByMultipliedFolder.get(fid) || []).forEach((it) => {
+      if (!seen.has(it.id)) {
+        seen.add(it.id);
+        combined.push(it);
+      }
+    });
+    return combined.length > 1 ? combined : [];
+  }, [hoveredItem, itemsByGroup, itemsByMultipliedFolder]);
 
-    return group.length > 1 ? group : [];
-  }, [hoveredItem, items]);
-
-  const selectedGroupItems = React.useMemo(() => {
+  const selectedGroupItems = useMemo(() => {
     if (!activeSelectedItems || activeSelectedItems.length === 0) return [];
 
     const groupIds = new Set();
@@ -200,24 +318,38 @@ export default function SceneCanvas({
       const gid = it.groupId || it.props?.groupId;
       if (gid) groupIds.add(gid);
       if (it.isMultiplied || it.props?.isMultiplied) {
-        const fid = it.folderId || it.props?.folderId;
+        const fid =
+          it.parentFolderId ||
+          it.props?.parentFolderId ||
+          it.folderId ||
+          it.props?.folderId;
         if (fid) folderIds.add(fid);
       }
     });
 
     if (groupIds.size === 0 && folderIds.size === 0) return [];
 
-    const group = items.filter((it) => {
-      if (it.hidden) return false;
-      const gid = it.groupId || it.props?.groupId;
-      if (gid && groupIds.has(gid)) return true;
-      const fid = it.folderId || it.props?.folderId;
-      if (fid && folderIds.has(fid)) return true;
-      return false;
+    const seen = new Set();
+    const combined = [];
+    groupIds.forEach((gid) => {
+      (itemsByGroup.get(gid) || []).forEach((it) => {
+        if (!seen.has(it.id)) {
+          seen.add(it.id);
+          combined.push(it);
+        }
+      });
+    });
+    folderIds.forEach((fid) => {
+      (itemsByMultipliedFolder.get(fid) || []).forEach((it) => {
+        if (!seen.has(it.id)) {
+          seen.add(it.id);
+          combined.push(it);
+        }
+      });
     });
 
-    return group.length > 1 ? group : [];
-  }, [activeSelectedItems, items]);
+    return combined.length > 1 ? combined : [];
+  }, [activeSelectedItems, itemsByGroup, itemsByMultipliedFolder]);
 
   const activeGroupBoxes = React.useMemo(() => {
     const list = [];
@@ -244,10 +376,62 @@ export default function SceneCanvas({
     return list;
   }, [selectedGroupItems, hoveredGroupItems]);
 
+  const selectedIdsSet = useMemo(
+    () => new Set(activeSelectedIds),
+    [activeSelectedIds]
+  );
+
+  const activeTransformIds = useMemo(() => {
+    if (activeSelectedItems.length === 0 && selectedGroupItems.length === 0) {
+      return [];
+    }
+    const set = new Set();
+    const addWithRackChildren = (it) => {
+      if (!it) return;
+      set.add(it.id);
+      if (it.type === "rack") {
+        (itemsByRackId.get(it.id) || []).forEach((child) => set.add(child.id));
+      }
+    };
+    activeSelectedItems.forEach(addWithRackChildren);
+    selectedGroupItems.forEach(addWithRackChildren);
+    return Array.from(set);
+  }, [activeSelectedItems, selectedGroupItems, itemsByRackId]);
+
   const isGrabTransforming = Boolean(isModalGrab && axisLock);
   const isScaleTransforming = Boolean(transformMode === "size");
   const isCurrentlyTransforming =
     isTransforming || isGrabTransforming || isScaleTransforming;
+
+  const latestInteractRef = useRef({
+    isCurrentlyTransforming,
+    selectedId,
+    selectedItem,
+    activeSelectedIds,
+    onSelect,
+    setSelectedIds,
+    onUpdateProps,
+  });
+
+  useLayoutEffect(() => {
+    latestInteractRef.current = {
+      isCurrentlyTransforming,
+      selectedId,
+      selectedItem,
+      activeSelectedIds,
+      onSelect,
+      setSelectedIds,
+      onUpdateProps,
+    };
+  }, [
+    isCurrentlyTransforming,
+    selectedId,
+    selectedItem,
+    activeSelectedIds,
+    onSelect,
+    setSelectedIds,
+    onUpdateProps,
+  ]);
 
   useEffect(() => {
     if (isCurrentlyTransforming) {
@@ -255,84 +439,85 @@ export default function SceneCanvas({
     }
   }, [isCurrentlyTransforming]);
 
-  const handleTransformStart = useCallback((id) => {
+  const handleTransformStart = useCallback(() => {
     isTransformingRef.current = true;
     setIsTransforming(true);
     setHoveredId(null);
   }, []);
 
-  const handleTransformEnd = useCallback(
-    (id) => {
-      justFinishedTransformRef.current = true;
-      setHoveredId(null);
+  const handleTransformEnd = useCallback((id) => {
+    justFinishedTransformRef.current = true;
+    setHoveredId(null);
 
-      // Re-enforce selection strictly on the transformed model (or multi-selection)
-      const targetId = id || selectedId;
-      if (activeSelectedIds && activeSelectedIds.length > 1) {
-        setSelectedIds?.([...activeSelectedIds]);
-      } else if (targetId) {
-        onSelect?.(targetId, false);
-      }
+    const {
+      selectedId: curSelId,
+      activeSelectedIds: curSelIds,
+      onSelect: curOnSelect,
+      setSelectedIds: curSetSelIds,
+    } = latestInteractRef.current;
 
-      // Swallows synthetic pointer/click events to guarantee selection and hover integrity
-      setTimeout(() => {
-        justFinishedTransformRef.current = false;
-        isTransformingRef.current = false;
-        setIsTransforming(false);
-      }, 200);
-    },
-    [activeSelectedIds, onSelect, selectedId, setSelectedIds]
-  );
+    const targetId = id || curSelId;
+    if (curSelIds && curSelIds.length > 1) {
+      curSetSelIds?.([...curSelIds]);
+    } else if (targetId) {
+      curOnSelect?.(targetId, false);
+    }
 
-  const handleItemPointerOver = useCallback(
-    (id) => {
-      if (
-        isCurrentlyTransforming ||
-        isTransformingRef.current ||
-        justFinishedTransformRef.current
-      ) {
-        return;
-      }
-      setHoveredId(id);
-    },
-    [isCurrentlyTransforming]
-  );
+    setTimeout(() => {
+      justFinishedTransformRef.current = false;
+      isTransformingRef.current = false;
+      setIsTransforming(false);
+    }, 200);
+  }, []);
 
-  const handleItemPointerOut = useCallback(
-    (id) => {
-      if (
-        isCurrentlyTransforming ||
-        isTransformingRef.current ||
-        justFinishedTransformRef.current
-      ) {
-        return;
-      }
-      setHoveredId((cur) => (cur === id ? null : cur));
-    },
-    [isCurrentlyTransforming]
-  );
+  const handleItemPointerOver = useCallback((id) => {
+    if (
+      latestInteractRef.current.isCurrentlyTransforming ||
+      isTransformingRef.current ||
+      justFinishedTransformRef.current
+    ) {
+      return;
+    }
+    setHoveredId(id);
+  }, []);
 
-  const handleItemSelect = useCallback(
-    (newId, isMulti) => {
-      if (
-        justFinishedBoxDragRef.current ||
-        justFinishedTransformRef.current ||
-        isTransformingRef.current ||
-        isCurrentlyTransforming
-      ) {
-        return;
-      }
-      if (
-        newId !== selectedId &&
-        selectedItem?.type === "floor" &&
-        selectedItem?.props?.markingMode
-      ) {
-        onUpdateProps?.(selectedItem.id, { markingMode: false });
-      }
-      onSelect?.(newId, isMulti);
-    },
-    [isCurrentlyTransforming, selectedId, selectedItem, onUpdateProps, onSelect]
-  );
+  const handleItemPointerOut = useCallback((id) => {
+    if (
+      latestInteractRef.current.isCurrentlyTransforming ||
+      isTransformingRef.current ||
+      justFinishedTransformRef.current
+    ) {
+      return;
+    }
+    setHoveredId((cur) => (cur === id ? null : cur));
+  }, []);
+
+  const handleItemSelect = useCallback((newId, isMulti) => {
+    const {
+      isCurrentlyTransforming: busy,
+      selectedId: curSelId,
+      selectedItem: curSelItem,
+      onUpdateProps: curUpdateProps,
+      onSelect: curOnSelect,
+    } = latestInteractRef.current;
+
+    if (
+      justFinishedBoxDragRef.current ||
+      justFinishedTransformRef.current ||
+      isTransformingRef.current ||
+      busy
+    ) {
+      return;
+    }
+    if (
+      newId !== curSelId &&
+      curSelItem?.type === "floor" &&
+      curSelItem?.props?.markingMode
+    ) {
+      curUpdateProps?.(curSelItem.id, { markingMode: false });
+    }
+    curOnSelect?.(newId, isMulti);
+  }, []);
 
   const isFloorMarkingActive = Boolean(
     selectedItem?.type === "floor" && selectedItem?.props?.markingMode
@@ -650,7 +835,7 @@ export default function SceneCanvas({
 
       <Canvas
         shadows={false}
-        dpr={[1, 1.35]}
+        dpr={[1, 1.25]}
         camera={{
           position: [12, 10, 14],
           fov: 45,
@@ -661,6 +846,7 @@ export default function SceneCanvas({
           antialias: true,
           powerPreference: "high-performance",
           alpha: true,
+          stencil: false,
         }}
         onCreated={({ gl }) => {
           gl.shadowMap.enabled = false;
@@ -686,7 +872,7 @@ export default function SceneCanvas({
           setHoveredId(null);
         }}
       >
-        <CameraProjector projectorRef={projectorRef} />
+        <CameraProjector onProjectorChange={handleProjectorChange} />
 
         {/* Balanced Industrial Studio Lighting for High-Performance CAD */}
         <ambientLight intensity={0.78} />
@@ -714,37 +900,42 @@ export default function SceneCanvas({
           />
         )}
 
-        {/* Dynamic Sector Items (Racks, Pallets, Floor, Cargo, Forklift, Gaveta G, etc.) */}
+        {/* Instanced GPU Batching para centenas/milhares de gavetas, caixas e pallets */}
+        <InstancedSceneBatcher
+          items={items}
+          activeTransformIds={activeTransformIds}
+          targetRegistryRef={targetRegistryRef}
+          isTransformingRef={isTransformingRef}
+          isTransforming={isCurrentlyTransforming}
+          isModalGrab={isModalGrab}
+          justFinishedBoxDragRef={justFinishedBoxDragRef}
+          justFinishedTransformRef={justFinishedTransformRef}
+          onSelect={handleItemSelect}
+          onPointerOverItem={handleItemPointerOver}
+          onPointerOutItem={handleItemPointerOut}
+        />
+
+        {/* Dynamic Sector Items (Âncoras leves + itens não-instanciados) */}
         <group ref={activeExportRef} name="SetorPrincipal">
           {items.map((item) => (
             <EditableItem
               key={item.id}
               item={item}
-              isSelected={activeSelectedIds.includes(item.id)}
-              isPrimarySelected={item.id === selectedId}
+              isSelected={selectedIdsSet.has(item.id)}
               isHovered={item.id === hoveredId}
               onPointerOverItem={handleItemPointerOver}
               onPointerOutItem={handleItemPointerOut}
               onSelect={handleItemSelect}
-              onUpdateTransform={onUpdateTransform}
-              onUpdateTransforms={onUpdateTransforms}
               onUpdateProps={onUpdateProps}
-              selectedItems={activeSelectedItems}
-              allItems={items}
               targetRegistryRef={targetRegistryRef}
-              transformMode={transformMode}
-              axisLock={axisLock}
               isModalGrab={isModalGrab}
-              snapToGrid={snapToGrid}
-              gridSnapSize={0.025}
               orbitControlsRef={activeControls}
-              hideGizmo={false}
               justFinishedBoxDragRef={justFinishedBoxDragRef}
               isTransforming={isCurrentlyTransforming}
               isTransformingRef={isTransformingRef}
               justFinishedTransformRef={justFinishedTransformRef}
-              onTransformStart={handleTransformStart}
-              onTransformEnd={handleTransformEnd}
+              projectName={projectName}
+              palletItems={item.type === "rack" ? palletItems : undefined}
             />
           ))}
 

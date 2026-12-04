@@ -6,6 +6,7 @@ import { useThree } from "@react-three/fiber";
 import { isModelResizable } from "../../models/modelTypes";
 import { getSelectionWorldCenter } from "../../state/transformUtils";
 import { getLastPointerPos } from "../../state/pointerTracker";
+import { isItemMovementLocked } from "../../state/sectorState";
 
 /**
  * BlenderScaleModal (Modificar Tamanho S - Blender Style)
@@ -106,8 +107,10 @@ export default function BlenderScaleModal({
         ? [selectedItem]
         : [];
 
-    // Filtra estritamente apenas os modelos que permitem alterar tamanho
-    const activeTargets = rawTargets.filter((it) => isModelResizable(it));
+    // Filtra estritamente apenas os modelos que permitem alterar tamanho e nao estao travados
+    const activeTargets = rawTargets.filter(
+      (it) => isModelResizable(it) && !isItemMovementLocked(it)
+    );
 
     if (!isScaleActive || activeTargets.length === 0) {
       if (stateRef.current.isScaling) {
@@ -334,6 +337,16 @@ export default function BlenderScaleModal({
         const newW = Math.max(0.01, Math.round(initW * scaleXFactor * 100) / 100);
         const newH = Math.max(0.01, Math.round(initH * scaleYFactor * 100) / 100);
         const newD = Math.max(0.01, Math.round(initD * scaleZFactor * 100) / 100);
+
+        callbacksRef.current.onUpdateProps?.(it.id, { width: newW, height: newH, depth: newD });
+      } else if (it.type === "table") {
+        const initW = init.props?.width !== undefined ? Number(init.props.width) || 1.4 : 1.4;
+        const initH = init.props?.height !== undefined ? Number(init.props.height) || 0.75 : 0.75;
+        const initD = init.props?.depth !== undefined ? Number(init.props.depth) || 0.75 : 0.75;
+
+        const newW = Math.max(0.3, Math.round(initW * scaleXFactor * 100) / 100);
+        const newH = Math.max(0.2, Math.round(initH * scaleYFactor * 100) / 100);
+        const newD = Math.max(0.3, Math.round(initD * scaleZFactor * 100) / 100);
 
         callbacksRef.current.onUpdateProps?.(it.id, { width: newW, height: newH, depth: newD });
       } else if (it.type === "floor") {

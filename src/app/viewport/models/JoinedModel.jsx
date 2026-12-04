@@ -5,15 +5,12 @@ import WallModel from "./WallModel";
 import BarModel from "./BarModel";
 import CubeModel from "./CubeModel";
 import FloorModel from "./FloorModel";
+import TableModel from "./TableModel";
 
 /**
  * JoinedModel (Modelo Combinado / União de Peças)
- * Renderiza múltiplas geometrias unidas como um único corpo tridimensional.
- *
- * Props:
- * - parts: Array de peças unidas com transforms locais relativos ao centro do modelo.
  */
-export default function JoinedModel({ parts = [] }) {
+function JoinedModel({ parts = [] }) {
   if (!parts || parts.length === 0) return null;
 
   return (
@@ -29,6 +26,7 @@ export default function JoinedModel({ parts = [] }) {
             {part.type === "wall" && <WallModel {...part.props} />}
             {part.type === "bar" && <BarModel {...part.props} />}
             {part.type === "cube" && <CubeModel {...part.props} />}
+            {part.type === "table" && <TableModel {...part.props} />}
             {part.type === "floor" && <FloorModel {...part.props} />}
             {part.type === "joined" && <JoinedModel {...part.props} />}
           </group>
@@ -37,3 +35,5 @@ export default function JoinedModel({ parts = [] }) {
     </group>
   );
 }
+
+export default React.memo(JoinedModel);

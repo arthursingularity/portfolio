@@ -3,47 +3,51 @@
 import React, { useMemo } from "react";
 import * as THREE from "three";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { getSharedStandardMaterial } from "./materialCache";
 
 // ══════════════════════════════════════════════════════════════════════════════
-// ─── CONFIGURAÇÃO CENTRAL DE TAMANHO E GEOMETRIA (GAVETA G & GAIOLA) ───────────
+// ─── CONFIGURAÇÃO CENTRAL DE TAMANHO E GEOMETRIA (GAVETA GG & GAIOLA) ───────────
 // Toda a configuração dimensional da prateleira, gaveta e pés é definida aqui!
 // Altere os valores abaixo e eles serão aplicados exclusivamente por este arquivo.
 // ══════════════════════════════════════════════════════════════════════════════
 export const DRAWER_G_CONFIG = {
-  // Escala proporcional geral (X, Y, Z) - padrão 18 (1.8x da escala base)
-  tamanho: 18,
+  // Escala proporcional geral (10 = 1.0x -> 1 unidade = 1 metro real)
+  tamanho: 10,
 
   // Multiplicador exclusivo para esticar/encurtar a altura da gaveta (1.0 = normal)
   escalaAltura: 1.0,
 
-  // Dimensões nominais da gaveta de polipropileno (em metros)
-  width: 0.36,              // Largura da gaveta (360mm)
-  depth: 0.44,              // Profundidade da gaveta (440mm)
-  height: 0.19,             // Altura da gaveta (190mm)
-  wallThickness: 0.006,     // Espessura sólida das paredes (6mm)
+  // Dimensões nominais exatas da gaveta de polipropileno (em metros)
+  // Ref: Largura Externa = 37 cm | Comprimento = 55 cm | Altura = 22 cm
+  width: 0.37,              // Largura externa da gaveta (37,0 cm)
+  depth: 0.55,              // Comprimento da gaveta (55,0 cm)
+  height: 0.22,             // Altura da gaveta (22,0 cm)
+  wallThickness: 0.006,     // Espessura sólida das paredes (6 mm)
 
-  // Gaiola metálica estrutural (em metros)
-  barSize: 0.012,           // Espessura dos tubos/barras da gaiola (12mm)
-  plateThickness: 0.008,    // Espessura das placas de base e teto (8mm)
-  sideGap: 0.008,           // Folga lateral e frontal entre gaveta e gaiola (8mm)
-  topGap: 0.030,            // Folga entre topo da gaveta e teto (35mm)
+  // Gaiola metálica estrutural / Prateleira (em metros)
+  // Ref: 1 coluna = 45,0 cm | 4 colunas = 180,0 cm (1.80 m) | Profundidade = 55,5 cm
+  //      Andar = 27,2 cm | Pés = 14,0 cm | Altura total (5 andares) = 150,0 cm (1.50 m)
+  barSize: 0.015,           // Espessura dos tubos/barras da gaiola (15 mm)
+  plateThickness: 0.008,    // Espessura das placas de base e teto (8 mm)
+  sideGap: 0.025,           // Folga lateral entre gaveta e gaiola (25 mm cada lado -> 0.37 + 0.05 + 0.03 = 0.45 m)
+  depthGap: 0.0025,         // Folga em profundidade além da gaveta (2,5 mm cada lado -> 0.55 + 0.005 = 0.555 m)
+  cageDepth: 0.555,         // Profundidade exata da prateleira (55,5 cm)
+  topGap: 0.029,            // Folga acima da gaveta até o teto (29 mm -> 0.015 + 0.22 + 0.029 + 0.008 = 0.272 m por andar)
 
   // Pés da base (Tier 0)
   hasFeet: true,            // Pés ativados na base da estante
-  legHeight: 0.10,          // Altura dos pés da prateleira (altere aqui: ex: 0.07 = 70mm, 0.20 = 200mm)
+  legHeight: 0.14,          // Altura exata dos pés da prateleira (14,0 cm -> 0.14 + 5 * 0.272 = 1.50 m total)
 
   // Distância fixa (gap) entre colunas ao multiplicar (em metros)
-  //   > 0  -> Afastamento / folga entre colunas (ex: 0.01)
-  //     0  -> Encostadas perfeitamente lado a lado
-  //   < 0  -> Mais próximas / fundindo os tubos metálicos (-0.02)
-  gavetasGap: -0.02,
+  //   0 -> Encostadas perfeitamente lado a lado (4 colunas * 0.45 m = 1.80 m exatos)
+  gavetasGap: 0,
 
   // Divisórias internas de madeira (em metros)
   divisoria: {
-    width: 0.348,           // Largura da divisória transversal (ao longo do eixo X)
-    depth: 0.428,           // Comprimento da divisória longitudinal (ao longo do eixo Z)
-    height: 0.18,           // Altura das divisórias (ao longo do eixo Y)
-    thickness: 0.007,       // Espessura da chapa de madeira (7mm)
+    width: 0.358,           // Largura da divisória transversal (0.37 - 2*0.006)
+    depth: 0.538,           // Comprimento da divisória longitudinal (0.55 - 2*0.006)
+    height: 0.21,           // Altura das divisórias (21,0 cm)
+    thickness: 0.007,       // Espessura da chapa de madeira (7 mm)
   },
 };
 
@@ -73,9 +77,9 @@ export function getDrawerGColumnStep(customGap) {
 const geometryCache = new Map();
 
 /**
- * Constrói e funde todas as partes da Gaveta G em geometrias compactas baseadas em DRAWER_G_CONFIG
+ * Constrói e funde todas as partes da GAVETA GG em geometrias compactas baseadas em DRAWER_G_CONFIG
  */
-function getDrawerGeometries(customDivDims = {}) {
+export function getDrawerGeometries(customDivDims = {}) {
   const cfg = DRAWER_G_CONFIG;
   const W = Math.max(0.15, Number(cfg.width) || BASE_DIMENSIONS.width);
   const D = Math.max(0.2, Number(cfg.depth) || BASE_DIMENSIONS.depth);
@@ -89,7 +93,7 @@ function getDrawerGeometries(customDivDims = {}) {
   const divH = Number(divDims.height) || (H * 0.42);
   const divThick = Number(divDims.thickness) || 0.007;
 
-  const cacheKey = `${W.toFixed(4)}_${D.toFixed(4)}_${H.toFixed(4)}_${Number(topGap).toFixed(4)}_${effectiveLegH.toFixed(4)}_${divW.toFixed(4)}_${divD.toFixed(4)}_${divH.toFixed(4)}_${divThick.toFixed(4)}_${cfg.barSize.toFixed(4)}_${cfg.plateThickness.toFixed(4)}_${cfg.sideGap.toFixed(4)}`;
+  const cacheKey = `${W.toFixed(4)}_${D.toFixed(4)}_${H.toFixed(4)}_${Number(topGap).toFixed(4)}_${effectiveLegH.toFixed(4)}_${divW.toFixed(4)}_${divD.toFixed(4)}_${divH.toFixed(4)}_${divThick.toFixed(4)}_${cfg.barSize.toFixed(4)}_${cfg.plateThickness.toFixed(4)}_${cfg.sideGap.toFixed(4)}_${Number(cfg.cageDepth || 0).toFixed(4)}_${Number(cfg.depthGap || 0).toFixed(4)}`;
   if (geometryCache.has(cacheKey)) {
     return geometryCache.get(cacheKey);
   }
@@ -102,13 +106,14 @@ function getDrawerGeometries(customDivDims = {}) {
   const div3XOffset = (innerW + divThick) / 6;  // Offset em X para 2 divisórias longitudinais (3 vagas iguais)
 
   // ─── DIMENSÕES DA GAIOLA ───
-  const barSize = cfg.barSize || 0.012;         // Espessura das barras (12mm)
+  const barSize = cfg.barSize || 0.015;         // Espessura das barras (15mm)
   const plateThickness = cfg.plateThickness || 0.008; // Placas de 8mm
-  const sideGap = cfg.sideGap || 0.008;         // Folga lateral e frontal entre gaveta e gaiola (8mm)
-  const clearanceTop = Math.max(0.002, Number(topGap) || 0.02);
+  const sideGap = cfg.sideGap ?? 0.025;         // Folga lateral entre gaveta e gaiola
+  const depthGap = cfg.depthGap ?? 0.0025;      // Folga em profundidade além da gaveta
+  const clearanceTop = Math.max(0.002, Number(topGap) || 0.029);
 
   const cageW = W + sideGap * 2 + barSize * 2;
-  const cageD = D + sideGap * 2 + barSize * 2;
+  const cageD = Number(cfg.cageDepth) || (D + depthGap * 2);
   const cageH = barSize + H + clearanceTop;
 
   // Coordenadas em Z da gaveta
@@ -145,6 +150,7 @@ function getDrawerGeometries(customDivDims = {}) {
   const sideWallLeft = new THREE.ExtrudeGeometry(shapeSide, {
     steps: 1,
     depth: t,
+    curveSegments: 4,
     bevelEnabled: true,
     bevelSegments: 1,
     bevelSize: 0.001,
@@ -184,6 +190,7 @@ function getDrawerGeometries(customDivDims = {}) {
   const frontBottomCurve = new THREE.ExtrudeGeometry(shapeFront, {
     steps: 1,
     depth: innerW,
+    curveSegments: 4,
     bevelEnabled: false,
   });
   frontBottomCurve.translate(0, 0, -innerW / 2);
@@ -191,9 +198,9 @@ function getDrawerGeometries(customDivDims = {}) {
 
   // ── 4. Friso Frontal da Borda ──
   const lipThickness = 0.007;
-  const lipOut = 0.005;
-  const frontLip = new THREE.BoxGeometry(W + lipOut, lipThickness, lipThickness * 1.4);
-  frontLip.translate(0, Hf - 0.002, zFront + 0.001);
+  const lipDepth = lipThickness * 1.4;
+  const frontLip = new THREE.BoxGeometry(W, lipThickness, lipDepth);
+  frontLip.translate(0, Hf - 0.002, zFront + lipDepth / 2);
 
   // ── 5. Parede Traseira ──
   const backWall = new THREE.BoxGeometry(W - t * 2, H, t);
@@ -346,6 +353,7 @@ function getDrawerGeometries(customDivDims = {}) {
   const divider1Raw = new THREE.ExtrudeGeometry(shapeDivLong, {
     steps: 1,
     depth: divThick,
+    curveSegments: 4,
     bevelEnabled: false,
   });
   divider1Raw.translate(0, 0, -divThick / 2);
@@ -381,12 +389,44 @@ function getDrawerGeometries(customDivDims = {}) {
 }
 
 /**
+ * Determina o modo de divisória da gaveta ("none" | "1_div" | "3_vagas" | "cross")
+ */
+export function getDrawerLayoutMode({ dividers = 0, dividerType, compartments } = {}) {
+  const numDividers = Number(dividers) || 0;
+  const numComps = Array.isArray(compartments) ? compartments.length : 0;
+
+  if (dividerType === "cross" || dividerType === "4_vagas" || numComps === 4) {
+    return "cross";
+  }
+  if (
+    dividerType === "3_vagas" ||
+    dividerType === "2_long" ||
+    numComps === 3 ||
+    (numDividers === 2 && dividerType !== "cross" && numComps !== 4) ||
+    numDividers === 3
+  ) {
+    return "3_vagas";
+  }
+  if (
+    numDividers === 1 ||
+    numComps === 2 ||
+    dividerType === "1_div" ||
+    dividerType === "2_vagas"
+  ) {
+    return "1_div";
+  }
+  if (numDividers > 0) {
+    return "1_div";
+  }
+  return "none";
+}
+
+/**
  * DrawerGModel - Modelo Otimizado de Alta Performance para Ambientes Corporativos
  * - Agrupa geometrias por material para reduzir draw calls em ~80%
- * - Caching global de geometrias unificadas (zero impacto de garbage collection)
- * - Removidas sombras em tempo real para manter 120+ FPS mesmo com dezenas de gavetas
+ * - Caching global de geometrias unificadas e materiais compartilhados
  */
-export default function DrawerGModel({
+function DrawerGModel({
   tierIndex,              // Índice do nível (0 a 4) quando usado como gaveta individual na torre
   quantity = 5,           // Quantidade de gavetas empilhadas (quando tierIndex for omitido)
   levels,                 // Alias para quantity
@@ -401,64 +441,36 @@ export default function DrawerGModel({
 }) {
   const isIndividualTier = tierIndex !== undefined;
   const numDrawers = Math.min(5, Math.max(1, Number(quantity ?? levels) || 5));
-  const numDividers = Number(dividers) || 0;
-  const numComps = Array.isArray(compartments) ? compartments.length : 0;
-
-  // Determina o layout das divisórias a renderizar:
-  // - "cross": 1 longitudinal + 1 transversal no centro (4 vagas)
-  // - "3_vagas": 2 longitudinais paralelas em [-div3XOffset, +div3XOffset] (3 vagas)
-  // - "1_div": 1 longitudinal no centro (2 vagas)
-  // - "none": nenhuma divisória
-  let layoutMode = "none";
-  if (dividerType === "cross" || dividerType === "4_vagas" || numComps === 4) {
-    layoutMode = "cross";
-  } else if (
-    dividerType === "3_vagas" ||
-    dividerType === "2_long" ||
-    numComps === 3 ||
-    (numDividers === 2 && dividerType !== "cross" && numComps !== 4) ||
-    numDividers === 3
-  ) {
-    layoutMode = "3_vagas";
-  } else if (
-    numDividers === 1 ||
-    numComps === 2 ||
-    dividerType === "1_div" ||
-    dividerType === "2_vagas"
-  ) {
-    layoutMode = "1_div";
-  } else if (numDividers > 0) {
-    layoutMode = "1_div";
-  }
+  const layoutMode = getDrawerLayoutMode({ dividers, dividerType, compartments });
 
   // ─── TODA CONFIGURAÇÃO DE TAMANHO VEM EXCLUSIVAMENTE DE DRAWER_G_CONFIG ───
   const cfg = DRAWER_G_CONFIG;
   const scaleFactor = Math.max(0.01, (Number(cfg.tamanho) || TAMANHO_PADRAO) / TAMANHO_PADRAO);
   const effectiveLegH = cfg.hasFeet ? Math.max(0.005, Number(cfg.legHeight) || 0.04) : 0;
 
-  // Materiais compartilhados por instância
+  // Materiais compartilhados em cache global (zero alocação duplicada na GPU)
   const materials = useMemo(() => {
     return {
-      drawer: new THREE.MeshStandardMaterial({
-        color: new THREE.Color(color || "#26272B"),
+      drawer: getSharedStandardMaterial({
+        color: color || "#26272B",
         roughness: 0.42,
         metalness: 0.10,
         wireframe,
       }),
-      cageOrange: new THREE.MeshStandardMaterial({
-        color: new THREE.Color(cageColor || "#ff6600"),
+      cageOrange: getSharedStandardMaterial({
+        color: cageColor || "#ff6600",
         roughness: 0.38,
         metalness: 0.20,
         wireframe,
       }),
-      plateGreen: new THREE.MeshStandardMaterial({
-        color: new THREE.Color(plateColor || "#DBDBDB"),
+      plateGreen: getSharedStandardMaterial({
+        color: plateColor || "#DBDBDB",
         roughness: 0.45,
         metalness: 0.12,
         wireframe,
       }),
-      woodDivider: new THREE.MeshStandardMaterial({
-        color: new THREE.Color("#c19a6b"),
+      woodDivider: getSharedStandardMaterial({
+        color: "#c19a6b",
         roughness: 0.68,
         metalness: 0.05,
         wireframe,
@@ -469,20 +481,7 @@ export default function DrawerGModel({
   // Obtém geometrias unificadas instantâneas do cache (baseadas nas dimensões centrais de DRAWER_G_CONFIG)
   const geos = useMemo(() => {
     return getDrawerGeometries(dividerDimensions);
-  }, [
-    dividerDimensions,
-    cfg.tamanho,
-    cfg.escalaAltura,
-    cfg.width,
-    cfg.depth,
-    cfg.height,
-    cfg.topGap,
-    cfg.hasFeet,
-    cfg.legHeight,
-    cfg.barSize,
-    cfg.plateThickness,
-    cfg.sideGap,
-  ]);
+  }, [dividerDimensions]);
 
   const tiersToRender = isIndividualTier
     ? [Number(tierIndex)]
@@ -588,3 +587,5 @@ export default function DrawerGModel({
     </group>
   );
 }
+
+export default React.memo(DrawerGModel);

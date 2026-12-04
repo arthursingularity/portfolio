@@ -1,10 +1,209 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import * as THREE from "three";
 import { isModelResizable } from "../models/modelTypes";
 import { getDrawerGColumnStep } from "../models/DrawerGModel";
+import {
+  computeRackLayout,
+  getRackSlotLocalX,
+  rackLocalToWorld,
+} from "../models/RackModel";
+import {
+  CAIXA_LARGURA,
+  GAP_Y,
+  DEFAULT_BOX_COLOR,
+  DRAWER_G_STANDARD_NAME,
+  CAIXA_GANCHO_PER_LAYER,
+  MAX_CAIXA_GANCHO_BOXES,
+  getPalletAddressCodeName,
+  getBoxRailAddressCodeName,
+  isGeneratedObjectCode,
+} from "../models/boxConfig";
+
+const resolvePalletName = (props = {}) =>
+  getPalletAddressCodeName(props, {
+    caixaGanchoMax: MAX_CAIXA_GANCHO_BOXES,
+    caixaGanchoPerLayer: CAIXA_GANCHO_PER_LAYER,
+  });
 
 const STORAGE_KEY = "sector_studio_scene_data_v3";
 const CLIPBOARD_KEY = "sector_studio_clipboard_v1";
+
+export function getProjectAddressPrefix(projectName) {
+  const clean = String(projectName || "")
+    .replace(/\.glb$/i, "")
+    .trim();
+  return clean || "01";
+}
+
+export function getDefaultAddressCode(projectName) {
+  return `${getProjectAddressPrefix(projectName)}A01N1`;
+}
+
+export function isAddressItemType(type) {
+  return type === "box" || type === "drawer_g" || type === "pallet";
+}
+
+export function isItemMovementLocked(item) {
+  return Boolean(
+    item?.isRackPallet || item?.props?.isRackPallet || item?.props?.rackId || item?.rackId
+  );
+}
+
+/**
+ * Sincroniza um Porta-Paletes com seus pallets de madeira gerados automaticamente:
+ * - Cria os N * niveis * vagas pallets faltantes (mantendo caixas dos slots existentes)
+ * - Remove excessos se niveis/quantidade/vagas diminuirem
+ * - Recalcula todas as posicoes (inclusive acompanhando o aumento/reducao de camadas nos niveis abaixo)
+ */
+export function syncRackItemsInList(list, rackId, projectName = "33") {
+  if (!Array.isArray(list) || !rackId) return list;
+  const rack = list.find((it) => it.id === rackId && it.type === "rack");
+  if (!rack) return list;
+
+  const rackProps = rack.props || {};
+  const levels = Math.min(6, Math.max(1, parseInt(rackProps.levels, 10) || 3));
+  const quantity = Math.min(50, Math.max(1, parseInt(rackProps.quantity, 10) || 1));
+  const palletsPerLevel = Math.min(
+    3,
+    Math.max(1, parseInt(rackProps.palletsPerLevel, 10) || 2)
+  );
+
+  const existingSlotMap = new Map();
+  const baseList = [];
+
+  for (const it of list) {
+    const pRackId = it.rackId || it.props?.rackId;
+    if (it.type === "pallet" && pRackId === rackId) {
+      const m = parseInt(it.props?.rackModule, 10);
+      const lvl = parseInt(it.props?.rackLevel, 10);
+      const s = parseInt(it.props?.rackSlot, 10);
+      if (
+        !Number.isNaN(m) &&
+        !Number.isNaN(lvl) &&
+        !Number.isNaN(s) &&
+        m >= 0 &&
+        m < quantity &&
+        lvl >= 0 &&
+        lvl < levels &&
+        s >= 0 &&
+        s < palletsPerLevel
+      ) {
+        existingSlotMap.set(`${m}-${lvl}-${s}`, it);
+      }
+      continue;
+    }
+    baseList.push(it);
+  }
+
+  const validSlotPallets = Array.from(existingSlotMap.values());
+  const layout = computeRackLayout(
+    rackProps,
+    rack.position || [0, 0, 0],
+    rack.rotation || [0, 0, 0],
+    validSlotPallets,
+    rack.id
+  );
+
+  const defaultAddrCode = getDefaultAddressCode(projectName);
+  const parentFolderId = `folder_rack_${rack.id}`;
+  const parentFolderName = (rack.name || "PORTA-PALETES").toUpperCase();
+  const rackRotation = [...(rack.rotation || [0, 0, 0])];
+  const now = Date.now();
+  const syncedPallets = [];
+
+  for (let m = 0; m < quantity; m += 1) {
+    for (let lvl = 0; lvl < levels; lvl += 1) {
+      const levelInfo = layout.levelsData[lvl];
+      const ly = levelInfo ? levelInfo.surfaceY : 0;
+
+      for (let s = 0; s < palletsPerLevel; s += 1) {
+        const key = `${m}-${lvl}-${s}`;
+        const lx = getRackSlotLocalX(layout, m, s);
+        const worldPos = rackLocalToWorld(
+          rack.position || [0, 0, 0],
+          rackRotation,
+          lx,
+          ly,
+          0
+        );
+
+        const existing = existingSlotMap.get(key);
+        if (existing) {
+          syncedPallets.push({
+            ...existing,
+            isRackPallet: true,
+            rackId: rack.id,
+            parentFolderId,
+            parentFolderName,
+            position: worldPos,
+            rotation: rackRotation,
+            props: {
+              ...existing.props,
+              isRackPallet: true,
+              rackId: rack.id,
+              rackModule: m,
+              rackLevel: lvl,
+              rackSlot: s,
+              parentFolderId,
+              parentFolderName,
+            },
+          });
+        } else {
+          const palletId = `pallet-${rack.id}-m${m}-l${lvl}-s${s}-${now}`;
+          const folderId = `folder_addr_${palletId}`;
+          const initialPalletProps = {
+            boxCount: 0,
+            boxType: "plastica",
+            boxColor: DEFAULT_BOX_COLOR,
+            addressType: "D",
+            isRackPallet: true,
+            rackId: rack.id,
+            rackModule: m,
+            rackLevel: lvl,
+            rackSlot: s,
+            parentFolderId,
+            parentFolderName,
+            folderId,
+            folderName: defaultAddrCode,
+          };
+          syncedPallets.push({
+            id: palletId,
+            type: "pallet",
+            isRackPallet: true,
+            rackId: rack.id,
+            parentFolderId,
+            parentFolderName,
+            folderId,
+            folderName: defaultAddrCode,
+            name: resolvePalletName(initialPalletProps),
+            position: worldPos,
+            rotation: rackRotation,
+            hidden: Boolean(rack.hidden),
+            props: initialPalletProps,
+          });
+        }
+      }
+    }
+  }
+
+  return [...baseList, ...syncedPallets];
+}
+
+export function normalizeAddressFolderName(currentName, nextPrefix, prevPrefix = null) {
+  const trimmed = String(currentName || "").trim();
+  if (!trimmed) return `${nextPrefix}A01N1`;
+  if (trimmed.startsWith(nextPrefix)) return trimmed;
+  if (prevPrefix && trimmed.startsWith(prevPrefix)) {
+    return `${nextPrefix}${trimmed.slice(prevPrefix.length)}`;
+  }
+  if (trimmed === "01A01N1" || (/^01[A-Za-z]/.test(trimmed) && nextPrefix !== "01")) {
+    return `${nextPrefix}${trimmed.slice(2)}`;
+  }
+  return `${nextPrefix}${trimmed}`;
+}
+
+// Altura padrao de geracao dos objetos (eixo Z vertical no Blender / Y no Three.js) acima do grid
+export const DEFAULT_SPAWN_Z = 0.145;
 
 // Cenário padrão: Apenas o Piso
 export const WAREHOUSE_TEMPLATE = [
@@ -12,13 +211,13 @@ export const WAREHOUSE_TEMPLATE = [
     id: "floor-main",
     type: "floor",
     name: "Piso",
-    position: [0, 0, 0],
+    position: [0, DEFAULT_SPAWN_Z, 0],
     rotation: [0, 0, 0],
     props: { width: 16, depth: 14, thickness: 0.08, showDemarcation: true, color: "#b0b4b8", paintedCells: {} },
   },
 ];
 
-// Separa clusters desconectados de caixas brancas para garantir que cada multiplicação seja 100% isolada
+// Separa clusters desconectados de caixas plasticas para garantir que cada multiplicação seja 100% isolada
 function sanitizeBoxGroups(itemList) {
   if (!Array.isArray(itemList) || itemList.length === 0) return itemList;
 
@@ -51,8 +250,8 @@ function sanitizeBoxGroups(itemList) {
             const dy = (curr.position?.[1] ?? 0) - (neighbor.position?.[1] ?? 0);
             const dz = (curr.position?.[2] ?? 0) - (neighbor.position?.[2] ?? 0);
             const dist = Math.hypot(dx, dy, dz);
-            // Caixas multiplicadas ficam lado a lado a ~0.58m. Se > 1.2m, são de linhas/multiplicações diferentes
-            if (dist <= 1.2) {
+            // Caixas multiplicadas ficam lado a lado a ~0.30m. Se > 0.65m, são de linhas/multiplicações diferentes
+            if (dist <= 0.65) {
               visited.add(neighbor.id);
               queue.push(neighbor);
             }
@@ -104,7 +303,7 @@ function sanitizeBoxGroups(itemList) {
   return itemList;
 }
 
-export function useSectorState() {
+export function useSectorState(projectName = "33") {
   const [items, setItems] = useState(() => {
     if (typeof window !== "undefined") {
       try {
@@ -179,15 +378,18 @@ export function useSectorState() {
     }
   }, []);
 
-  // Helper to push snapshot before state mutation
+  // Helper to push snapshot before state mutation (usa structuredClone para evitar JSON.stringify/parse síncrono em cenas grandes)
   const pushHistory = useCallback((currentItems) => {
     if (!currentItems || currentItems.length === 0) return;
-    const serialized = JSON.stringify(currentItems);
-    if (serialized === lastStateRef.current) return;
-    lastStateRef.current = serialized;
+    if (lastStateRef.current === currentItems) return;
+    lastStateRef.current = currentItems;
 
-    pastRef.current.push(JSON.parse(serialized));
-    if (pastRef.current.length > 50) {
+    const snapshot =
+      typeof structuredClone === "function"
+        ? structuredClone(currentItems)
+        : JSON.parse(JSON.stringify(currentItems));
+    pastRef.current.push(snapshot);
+    if (pastRef.current.length > 25) {
       pastRef.current.shift();
     }
     futureRef.current = [];
@@ -207,21 +409,129 @@ export function useSectorState() {
     }
   }, []);
 
-  // Auto-save to localStorage whenever items change (garante markingMode sempre false no storage)
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const sanitizedItems = items.map((item) =>
-          item?.props?.markingMode
-            ? { ...item, props: { ...item.props, markingMode: false } }
-            : item
-        );
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizedItems));
-      } catch (err) {
-        console.warn("Erro ao persistir cenário no localStorage:", err);
-      }
+  const latestItemsRef = useRef(items);
+  latestItemsRef.current = items;
+
+  const persistSceneToStorage = useCallback((list) => {
+    if (typeof window === "undefined") return;
+    try {
+      const sanitizedItems = list.map((item) =>
+        item?.props?.markingMode
+          ? { ...item, props: { ...item.props, markingMode: false } }
+          : item
+      );
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizedItems));
+    } catch (err) {
+      console.warn("Erro ao persistir cenário no localStorage:", err);
     }
-  }, [items]);
+  }, []);
+
+  // Auto-save debounced (evita bloquear a thread principal durante movimentos/alterações rápidas)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const timer = setTimeout(() => {
+      persistSceneToStorage(items);
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [items, persistSceneToStorage]);
+
+  // Garante gravação imediata antes de fechar/atualizar a aba
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleFlush = () => persistSceneToStorage(latestItemsRef.current);
+    window.addEventListener("beforeunload", handleFlush);
+    return () => window.removeEventListener("beforeunload", handleFlush);
+  }, [persistSceneToStorage]);
+
+  const prevPrefixRef = useRef(getProjectAddressPrefix(projectName));
+
+  // Mantém o código das pastas de endereço sempre iniciado com o nome atual do arquivo .glb
+  // e preserva/migra pastas pai de multiplicação ('Prateleira G N', 'Trilho N') separadas das pastas filhas de endereço
+  useEffect(() => {
+    const prevPrefix = prevPrefixRef.current;
+    const nextPrefix = getProjectAddressPrefix(projectName);
+    prevPrefixRef.current = nextPrefix;
+    const defaultAddrCode = `${nextPrefix}A01N1`;
+
+    setItems((prev) => {
+      let changed = false;
+      const next = prev.map((it) => {
+        if (!it || !isAddressItemType(it.type)) {
+          return it;
+        }
+
+        const curFolderId = it.folderId || it.props?.folderId || "";
+        const curName = it.folderName || it.props?.folderName || "";
+        const curParentId = it.parentFolderId || it.props?.parentFolderId || null;
+        const curParentName = it.parentFolderName || it.props?.parentFolderName || null;
+
+        // Migração automática caso uma versão anterior tenha sobrescrito folderName com "Prateleira G N" / "Trilho N"
+        const isLegacyMultipliedFolder =
+          !curParentId &&
+          /^(Prateleira G|Trilho)\s+\d+/i.test(curName);
+
+        const nextParentId = isLegacyMultipliedFolder
+          ? curFolderId || `folder_parent_${it.groupId || it.id}`
+          : curParentId;
+        const nextParentName = isLegacyMultipliedFolder ? curName : curParentName;
+        const nextFolderId = isLegacyMultipliedFolder
+          ? `folder_addr_${it.id}`
+          : curFolderId || `folder_addr_${it.id}`;
+
+        const rawAddressName = isLegacyMultipliedFolder ? defaultAddrCode : curName;
+        const aligned = normalizeAddressFolderName(
+          rawAddressName,
+          nextPrefix,
+          prevPrefix
+        );
+
+        let nextName = it.name;
+        if (it.type === "pallet" && /^PALLET_MAD_CXBR(_DIN)?$/i.test(String(it.name || "").trim())) {
+          nextName = resolvePalletName(it.props);
+        } else if (
+          it.type === "box" &&
+          /^Caixas?\s+(brancas?|pl[aá]sticas?)(\s+\d+)?$/i.test(String(it.name || "").trim())
+        ) {
+          nextName = getBoxRailAddressCodeName(it.props);
+        } else if (
+          it.type === "drawer_g" &&
+          /^GAVETA\s+GG?\s+\d+$/i.test(String(it.name || "").trim())
+        ) {
+          nextName = DRAWER_G_STANDARD_NAME;
+        }
+
+        if (
+          !isLegacyMultipliedFolder &&
+          nextName === it.name &&
+          aligned === curName &&
+          it.folderName === aligned &&
+          it.props?.folderName === aligned &&
+          it.folderId === nextFolderId &&
+          it.props?.folderId === nextFolderId
+        ) {
+          return it;
+        }
+
+        changed = true;
+        return {
+          ...it,
+          name: nextName,
+          folderId: nextFolderId,
+          folderName: aligned,
+          ...(nextParentId ? { parentFolderId: nextParentId } : {}),
+          ...(nextParentName ? { parentFolderName: nextParentName } : {}),
+          props: {
+            ...(it.props || {}),
+            folderId: nextFolderId,
+            folderName: aligned,
+            ...(nextParentId ? { parentFolderId: nextParentId } : {}),
+            ...(nextParentName ? { parentFolderName: nextParentName } : {}),
+          },
+        };
+      });
+      return changed ? next : prev;
+    });
+  }, [projectName]);
 
   // Add new item to center of scene or on top of the main floor
   const addItem = useCallback(
@@ -240,35 +550,62 @@ export function useSectorState() {
       // Topo milimétrico do piso: a geometria de FloorModel ancora a superfície do piso em Y = 0 local
       // (com espessura de 0.08m projetada para baixo em -fixedThickness/2).
       // Portanto, a face superior do piso coincide exatamente com mainFloor.position[1].
-      const floorTopY = mainFloor ? (mainFloor.position?.[1] || 0) : 0;
+      const floorTopY = mainFloor ? (mainFloor.position?.[1] ?? DEFAULT_SPAWN_Z) : DEFAULT_SPAWN_Z;
       const spawnPos = mainFloor
         ? [
-            Math.round((mainFloor.position?.[0] || 0) * 10000) / 10000,
-            Math.round(floorTopY * 10000) / 10000,
-            Math.round((mainFloor.position?.[2] || 0) * 10000) / 10000,
-          ]
-        : [0, 0, 0];
+          Math.round((mainFloor.position?.[0] || 0) * 10000) / 10000,
+          Math.round(floorTopY * 10000) / 10000,
+          Math.round((mainFloor.position?.[2] || 0) * 10000) / 10000,
+        ]
+        : [0, DEFAULT_SPAWN_Z, 0];
+
+      const isAddressType = isAddressItemType(type);
+      const defaultAddrCode = getDefaultAddressCode(projectName);
+      const folderId = isAddressType ? `folder_addr_${type}-${timestamp}` : undefined;
+      const folderName = isAddressType ? defaultAddrCode : undefined;
 
       let newItem = {
         id: `${type}-${timestamp}`,
         type,
         name: `${type.toUpperCase()} #${Math.floor(Math.random() * 900 + 100)}`,
-        position: type === "floor" ? [0, 0, 0] : [...spawnPos],
+        folderId,
+        folderName,
+        position: type === "floor" ? [0, DEFAULT_SPAWN_Z, 0] : [...spawnPos],
         rotation: [0, 0, 0],
-        props: {},
+        props: isAddressType ? { folderId, folderName } : {},
       };
 
       switch (type) {
-        case "rack":
-          newItem.name = "Porta-Paletes";
+        case "rack": {
+          const rackCount = items.filter((it) => it.type === "rack").length + 1;
+          newItem.name = `Porta-Paletes ${rackCount}`;
           newItem.position = [...spawnPos];
-          newItem.props = { levels: 3, width: 2.8, depth: 1.1, height: 3.6 };
-          break;
-        case "pallet":
-          newItem.name = "Pallet Madeira";
+          newItem.props = {
+            levels: 3,
+            quantity: 1,
+            palletsPerLevel: 2,
+            depth: 1.15,
+            forkClearance: 0.16,
+          };
+          setItems((prev) =>
+            syncRackItemsInList([...prev, newItem], newItem.id, projectName)
+          );
+          setSelectedIds([newItem.id]);
+          setTransformMode("translate");
+          return;
+        }
+        case "pallet": {
+          const initialPalletProps = {
+            boxCount: 0,
+            boxType: "plastica",
+            boxColor: DEFAULT_BOX_COLOR,
+            addressType: "D",
+          };
+          newItem.name = resolvePalletName(initialPalletProps);
           newItem.position = [...spawnPos];
-          newItem.props = { boxCount: 0, boxType: "branca" };
+          newItem.props = { ...newItem.props, ...initialPalletProps };
           break;
+        }
         case "cargo_red":
           newItem.name = "Carga Vermelha";
           newItem.position = [...spawnPos];
@@ -281,7 +618,7 @@ export function useSectorState() {
           break;
         case "floor":
           newItem.name = "Piso";
-          newItem.position = [0, 0, 0];
+          newItem.position = [0, DEFAULT_SPAWN_Z, 0];
           newItem.props = { width: 10, depth: 10, thickness: 0.1, showDemarcation: true, color: "#b0b4b8", paintedCells: {} };
           break;
         case "forklift":
@@ -294,12 +631,11 @@ export function useSectorState() {
           newItem.position = [...spawnPos];
           newItem.props = { height: 4.5, size: 0.5 };
           break;
-        case "box":
-          newItem.name = "Caixas Brancas";
-          newItem.position = [...spawnPos];
-          newItem.props = {
+        case "box": {
+          const initialBoxProps = {
             columns: 1,
             maxHeight: 6,
+            addressType: "F",
             rail: false,
             trilho: false,
             varal: false,
@@ -310,7 +646,11 @@ export function useSectorState() {
             selectedColors: ["#E0E0E0"],
             boxColors: ["#E0E0E0", "#E0E0E0", "#E0E0E0", "#E0E0E0", "#E0E0E0", "#E0E0E0"],
           };
+          newItem.name = getBoxRailAddressCodeName(initialBoxProps);
+          newItem.position = [...spawnPos];
+          newItem.props = { ...newItem.props, ...initialBoxProps };
           break;
+        }
         case "wall":
           newItem.name = `Parede ${items.filter((it) => it.type === "wall").length + 1}`;
           newItem.position = [...spawnPos];
@@ -341,31 +681,87 @@ export function useSectorState() {
             color: "#3b82f6",
           };
           break;
+        case "table":
+          newItem.name = `Mesa ${items.filter((it) => it.type === "table").length + 1}`;
+          newItem.position = [...spawnPos];
+          newItem.props = {
+            width: 1.4,
+            height: 0.75,
+            depth: 0.75,
+            topThickness: 0.03,
+            color: "#ffffff",
+            legColor: "#FF6600",
+            showComputer: false,
+            showChair: false,
+          };
+          break;
         case "drawer_g": {
           pushHistory(items);
           const timestamp = Date.now();
           const groupId = `drawer_group_${timestamp}`;
+          const parentFolderId = `folder_drawer_${timestamp}`;
+          const existingParentNames = new Set(
+            items
+              .map((it) =>
+                (
+                  it.parentFolderName ||
+                  it.props?.parentFolderName ||
+                  it.folderName ||
+                  it.props?.folderName ||
+                  ""
+                ).toUpperCase()
+              )
+              .filter(Boolean)
+          );
+          let shelfNum = 1;
+          while (existingParentNames.has(`PRATELEIRA G ${shelfNum}`)) {
+            shelfNum++;
+          }
+          const parentFolderName = `PRATELEIRA G ${shelfNum}`;
+
+          const defaultCols = 4; // Sempre gera por padrão já com 4 colunas (1.80 m)
+          const PASSO_COLUNA = getDrawerGColumnStep();
+          const defaultAddrCode = getDefaultAddressCode(projectName);
           const newGroupItems = [];
           const newGroupIds = [];
 
-          for (let i = 0; i < 5; i++) {
-            const itemId = `drawer_g-${timestamp}-${i + 1}`;
-            newGroupIds.push(itemId);
-            newGroupItems.push({
-              id: itemId,
-              type: "drawer_g",
-              groupId: groupId,
-              name: `Gaveta G ${i + 1}`,
-              position: [...spawnPos],
-              rotation: [0, 0, 0],
-              props: {
-                tierIndex: i,
-                groupId: groupId,
-                color: "#26272B",
-                cageColor: "#ff6600",
-                plateColor: "#DBDBDB",
-              },
-            });
+          for (let c = 0; c < defaultCols; c++) {
+            const colPos = [
+              Math.round((spawnPos[0] + c * PASSO_COLUNA) * 10000) / 10000,
+              spawnPos[1],
+              spawnPos[2],
+            ];
+            for (let i = 0; i < 5; i++) {
+              const itemId = `drawer_g-${timestamp}-c${c}-${i + 1}`;
+              const fId = `folder_addr_${itemId}`;
+              newGroupIds.push(itemId);
+              newGroupItems.push({
+                id: itemId,
+                type: "drawer_g",
+                isMultiplied: true,
+                groupId,
+                parentFolderId,
+                parentFolderName,
+                folderId: fId,
+                folderName: defaultAddrCode,
+                name: DRAWER_G_STANDARD_NAME,
+                position: colPos,
+                rotation: [0, 0, 0],
+                props: {
+                  tierIndex: i,
+                  colIndex: c,
+                  isMultiplied: true,
+                  groupId,
+                  parentFolderId,
+                  parentFolderName,
+                  folderId: fId,
+                  folderName: defaultAddrCode,
+                  color: "#26272B",
+                  cageColor: "#ff6600",
+                  plateColor: "#DBDBDB",
+                },
+              });
+            }
           }
 
           setItems((prev) => [...prev, ...newGroupItems]);
@@ -381,31 +777,35 @@ export function useSectorState() {
       setSelectedIds([newItem.id]);
       setTransformMode("translate");
     },
-    [items, pushHistory]
+    [items, pushHistory, projectName]
   );
 
-  // Update single item transforms (syncs entire group when item has groupId)
+  // Update single item transforms (syncs entire group when item has groupId, and syncs rack pallets when moving a rack)
   const updateTransform = useCallback(
     (id, { position, rotation, scale }) => {
-      pushHistory(items);
       const targetItem = items.find((it) => it.id === id);
+      if (!targetItem || isItemMovementLocked(targetItem)) return;
+      pushHistory(items);
       const groupId = targetItem?.groupId || targetItem?.props?.groupId;
 
       if (groupId && targetItem) {
         const deltaPos = position
           ? [
-              position[0] - targetItem.position[0],
-              position[1] - targetItem.position[1],
-              position[2] - targetItem.position[2],
-            ]
+            position[0] - targetItem.position[0],
+            position[1] - targetItem.position[1],
+            position[2] - targetItem.position[2],
+          ]
           : [0, 0, 0];
         const deltaRotX = rotation ? rotation[0] - targetItem.rotation[0] : 0;
         const deltaRotY = rotation ? rotation[1] - targetItem.rotation[1] : 0;
         const deltaRotZ = rotation ? rotation[2] - targetItem.rotation[2] : 0;
 
-        setItems((prev) =>
-          prev.map((item) => {
+        setItems((prev) => {
+          const movedRackIds = [];
+          let next = prev.map((item) => {
+            if (isItemMovementLocked(item)) return item;
             if ((item.groupId || item.props?.groupId) === groupId) {
+              if (item.type === "rack") movedRackIds.push(item.id);
               if (item.id === id) {
                 return {
                   ...item,
@@ -463,38 +863,54 @@ export function useSectorState() {
               };
             }
             return item;
-          })
-        );
+          });
+          movedRackIds.forEach((rId) => {
+            next = syncRackItemsInList(next, rId, projectName);
+          });
+          return next;
+        });
         return;
       }
 
-      setItems((prev) =>
-        prev.map((item) =>
+      setItems((prev) => {
+        let next = prev.map((item) =>
           item.id === id
             ? {
-                ...item,
-                position: position || item.position,
-                rotation: rotation || item.rotation,
-                scale: scale !== undefined ? scale : (item.scale || [1, 1, 1]),
-              }
+              ...item,
+              position: position || item.position,
+              rotation: rotation || item.rotation,
+              scale: scale !== undefined ? scale : (item.scale || [1, 1, 1]),
+            }
             : item
-        )
-      );
+        );
+        if (targetItem.type === "rack") {
+          next = syncRackItemsInList(next, targetItem.id, projectName);
+        }
+        return next;
+      });
     },
-    [items, pushHistory]
+    [items, pushHistory, projectName]
   );
 
   // Batch update multiple item transforms simultaneously
   const updateTransforms = useCallback(
     (updates) => {
       if (!updates || updates.length === 0) return;
+      const updateList = Array.isArray(updates) ? updates : Object.values(updates);
+      const validUpdates = updateList.filter((u) => {
+        const it = items.find((x) => x.id === u?.id);
+        return it && !isItemMovementLocked(it);
+      });
+      if (validUpdates.length === 0) return;
+
       pushHistory(items);
-      setItems((prev) =>
-        prev.map((item) => {
-          const match = Array.isArray(updates)
-            ? updates.find((u) => u.id === item.id)
-            : updates[item.id];
+      setItems((prev) => {
+        const movedRackIds = [];
+        let next = prev.map((item) => {
+          if (isItemMovementLocked(item)) return item;
+          const match = validUpdates.find((u) => u.id === item.id);
           if (match) {
+            if (item.type === "rack") movedRackIds.push(item.id);
             return {
               ...item,
               position: match.position || item.position,
@@ -503,10 +919,14 @@ export function useSectorState() {
             };
           }
           return item;
-        })
-      );
+        });
+        movedRackIds.forEach((rId) => {
+          next = syncRackItemsInList(next, rId, projectName);
+        });
+        return next;
+      });
     },
-    [items, pushHistory]
+    [items, pushHistory, projectName]
   );
 
   // Update item custom properties
@@ -516,7 +936,7 @@ export function useSectorState() {
       const target = items.find((it) => it.id === id);
       const targetGroupId = target?.groupId || target?.props?.groupId;
 
-      // Se for uma caixa branca e a atualização envolver Trilho, Varal ou Trilho Duplo,
+      // Se for uma caixa plástica e a atualização envolver Trilho, Varal ou Trilho Duplo,
       // sincroniza todas as caixas pertencentes àquela multiplicação específica
       let connectedBoxIds = null;
       let connectionMap = null;
@@ -562,7 +982,45 @@ export function useSectorState() {
         }
       }
 
-      // Se a atualização for o nome de uma pasta (folderName), propaga para todos os modelos daquela pasta
+      // Se a atualização for o nome da pasta pai de multiplicação ('Prateleira G 1', 'Trilho 1')
+      if (propUpdates && "parentFolderName" in propUpdates) {
+        const parentKey =
+          propUpdates.parentFolderId ||
+          target?.parentFolderId ||
+          target?.props?.parentFolderId ||
+          target?.groupId ||
+          target?.props?.groupId;
+        if (parentKey) {
+          setItems((prev) =>
+            prev.map((item) => {
+              if (
+                item.parentFolderId === parentKey ||
+                item.props?.parentFolderId === parentKey ||
+                item.groupId === parentKey ||
+                item.props?.groupId === parentKey ||
+                item.id === id
+              ) {
+                return {
+                  ...item,
+                  parentFolderId:
+                    propUpdates.parentFolderId || item.parentFolderId || parentKey,
+                  parentFolderName: propUpdates.parentFolderName,
+                  props: {
+                    ...item.props,
+                    parentFolderId:
+                      propUpdates.parentFolderId || item.parentFolderId || parentKey,
+                    parentFolderName: propUpdates.parentFolderName,
+                  },
+                };
+              }
+              return item;
+            })
+          );
+          return;
+        }
+      }
+
+      // Se a atualização for o nome de uma pasta de endereço (folderName), propaga para os modelos daquela pasta
       if (propUpdates && "folderName" in propUpdates) {
         const folderKey =
           propUpdates.folderId ||
@@ -582,8 +1040,13 @@ export function useSectorState() {
               ) {
                 return {
                   ...item,
+                  folderId: propUpdates.folderId || item.folderId || folderKey,
                   folderName: propUpdates.folderName,
-                  props: { ...item.props, folderName: propUpdates.folderName },
+                  props: {
+                    ...item.props,
+                    folderId: propUpdates.folderId || item.folderId || folderKey,
+                    folderName: propUpdates.folderName,
+                  },
                 };
               }
               return item;
@@ -620,8 +1083,8 @@ export function useSectorState() {
         return;
       }
 
-      setItems((prev) =>
-        prev.map((item) => {
+      setItems((prev) => {
+        let next = prev.map((item) => {
           if (connectedBoxIds && connectedBoxIds.has(item.id)) {
             const conns = connectionMap?.get(item.id) || {};
             return {
@@ -634,24 +1097,84 @@ export function useSectorState() {
             };
           }
           if (item.id === id) {
+            const nextProps = { ...item.props, ...propUpdates };
+            const shouldSyncPalletName =
+              item.type === "pallet" &&
+              ("boxType" in propUpdates ||
+                "boxColor" in propUpdates ||
+                "boxCount" in propUpdates ||
+                "addressType" in propUpdates);
+            const shouldSyncBoxName =
+              item.type === "box" &&
+              ("addressType" in propUpdates ||
+                "maxHeight" in propUpdates ||
+                "boxColor" in propUpdates ||
+                "selectedColors" in propUpdates ||
+                "boxColors" in propUpdates);
             return {
               ...item,
-              props: { ...item.props, ...propUpdates },
+              ...(shouldSyncPalletName ? { name: resolvePalletName(nextProps) } : {}),
+              ...(shouldSyncBoxName ? { name: getBoxRailAddressCodeName(nextProps) } : {}),
+              props: nextProps,
+            };
+          }
+          return item;
+        });
+
+        // Sincroniza Porta-Paletes + seus pallets acoplados quando a estrutura ou carga mudar
+        const targetRackId =
+          target?.type === "rack"
+            ? target.id
+            : target?.type === "pallet"
+              ? target.rackId || target.props?.rackId
+              : null;
+
+        if (targetRackId) {
+          const rackChanged =
+            target?.type === "rack" &&
+            ("levels" in propUpdates ||
+              "quantity" in propUpdates ||
+              "palletsPerLevel" in propUpdates ||
+              "depth" in propUpdates ||
+              "forkClearance" in propUpdates);
+          const palletHeightChanged =
+            target?.type === "pallet" &&
+            ("boxCount" in propUpdates ||
+              "boxType" in propUpdates ||
+              "orientacao" in propUpdates);
+          if (rackChanged || palletHeightChanged) {
+            next = syncRackItemsInList(next, targetRackId, projectName);
+          }
+        }
+
+        return next;
+      });
+    },
+    [items, pushHistory, projectName]
+  );
+
+  // Update item name (bloqueado para objetos com código gerado automaticamente)
+  const updateName = useCallback(
+    (id, name) => {
+      const target = items.find((it) => it.id === id);
+      if (!target || isGeneratedObjectCode(target.name)) return;
+      pushHistory(items);
+      setItems((prev) =>
+        prev.map((item) => {
+          if (item.id === id) return { ...item, name };
+          if (
+            target.type === "rack" &&
+            (item.rackId === id || item.props?.rackId === id)
+          ) {
+            const pName = String(name || "PORTA-PALETES").toUpperCase();
+            return {
+              ...item,
+              parentFolderName: pName,
+              props: { ...item.props, parentFolderName: pName },
             };
           }
           return item;
         })
-      );
-    },
-    [items, pushHistory]
-  );
-
-  // Update item name
-  const updateName = useCallback(
-    (id, name) => {
-      pushHistory(items);
-      setItems((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, name } : item))
       );
     },
     [items, pushHistory]
@@ -664,24 +1187,37 @@ export function useSectorState() {
         selectedIds.length > 1 && (!id || selectedIds.includes(id))
           ? selectedIds
           : id
-          ? [id]
-          : selectedIds;
+            ? [id]
+            : selectedIds;
 
       if (idsToDup.length === 0) return;
 
-      // Expand to include the entire group for any grouped item (e.g. Gaveta G multiplication)
+      // Expand to include the entire group (and any rack + attached rack pallets)
       const groupIds = new Set();
+      const rackIds = new Set();
       idsToDup.forEach((tid) => {
         const it = items.find((x) => x.id === tid);
         const gid = it?.groupId || it?.props?.groupId;
         if (gid) groupIds.add(gid);
+        if (it?.type === "rack") rackIds.add(it.id);
       });
 
-      if (groupIds.size > 0) {
+      idsToDup = idsToDup.filter((tid) => {
+        const it = items.find((x) => x.id === tid);
+        if (!it) return false;
+        if (isItemMovementLocked(it)) {
+          return rackIds.has(it.rackId || it.props?.rackId);
+        }
+        return true;
+      });
+      if (idsToDup.length === 0) return;
+
+      if (groupIds.size > 0 || rackIds.size > 0) {
         const extraIds = items
           .filter((it) => {
             const gid = it.groupId || it.props?.groupId;
-            return gid && groupIds.has(gid);
+            const rid = it.rackId || it.props?.rackId;
+            return (gid && groupIds.has(gid)) || (rid && rackIds.has(rid));
           })
           .map((it) => it.id);
         idsToDup = [...new Set([...idsToDup, ...extraIds])];
@@ -692,17 +1228,18 @@ export function useSectorState() {
       const newItems = [];
       const newIds = [];
       const groupMap = {};
+      const rackMap = {};
 
-      const existingNumbers = items
-        .filter((it) => it.type === "drawer_g")
-        .map((it) => {
-          const m = it.name?.match(/Gaveta\s+G\s+(\d+)/i);
-          return m ? parseInt(m[1], 10) : 0;
-        });
-      let nextDrawerNumber = Math.max(0, ...existingNumbers) + 1;
+      // Garante que racks sejam mapeados antes de seus pallets acoplados
+      const orderedIdsToDup = [...idsToDup].sort((a, b) => {
+        const ia = items.find((x) => x.id === a);
+        const ib = items.find((x) => x.id === b);
+        const ra = ia?.type === "rack" ? 0 : 1;
+        const rb = ib?.type === "rack" ? 0 : 1;
+        return ra - rb;
+      });
 
-      const folderMap = {};
-      idsToDup.forEach((targetId, idx) => {
+      orderedIdsToDup.forEach((targetId, idx) => {
         const target = items.find((it) => it.id === targetId);
         if (!target) return;
         const newId = `${target.type}-${timestamp}-${idx}`;
@@ -717,37 +1254,35 @@ export function useSectorState() {
           newGroupId = groupMap[newGroupId];
         }
 
-        let newFolderId = target.folderId || target.props?.folderId;
-        let newFolderName = target.folderName || target.props?.folderName;
-        if (newFolderId) {
-          if (!folderMap[newFolderId]) {
-            const existingFolderNames = new Set([
-              ...items.map((it) => it.folderName || it.props?.folderName).filter(Boolean),
-              ...Object.values(folderMap).map((f) => f.name),
-            ]);
-            const isDrawer = target.type === "drawer_g";
-            const prefix = isDrawer ? "Prateleira G" : "Trilho";
-            let num = 1;
-            while (existingFolderNames.has(`${prefix} ${num}`)) {
-              num++;
-            }
-            folderMap[newFolderId] = {
-              id: `folder_${isDrawer ? "drawer" : "rail"}_${timestamp}_${Math.floor(Math.random() * 1000)}`,
-              name: `${prefix} ${num}`,
-            };
-          }
-          newFolderName = folderMap[newFolderId].name;
-          newFolderId = folderMap[newFolderId].id;
-        }
+        const isAddressType = isAddressItemType(target.type);
+        const newFolderId = isAddressType ? `folder_addr_${newId}` : undefined;
+        const newFolderName = isAddressType
+          ? target.folderName || target.props?.folderName || getDefaultAddressCode(projectName)
+          : undefined;
 
         let itemName = target.name;
         if (target.type === "drawer_g") {
-          itemName = `Gaveta G ${nextDrawerNumber++}`;
+          itemName = target.name || DRAWER_G_STANDARD_NAME;
+        } else if (target.type === "pallet") {
+          itemName = resolvePalletName(target.props);
+        } else if (target.type === "box") {
+          itemName = getBoxRailAddressCodeName(target.props);
         } else if (!itemName?.includes("(Cópia)")) {
           itemName = `${itemName || target.type} (Cópia)`;
         }
 
+        if (target.type === "rack") {
+          rackMap[target.id] = {
+            newRackId: newId,
+            parentFolderId: `folder_rack_${newId}`,
+            parentFolderName: itemName.toUpperCase(),
+          };
+        }
+
+        const oldRackId = target.rackId || target.props?.rackId;
+        const mappedRack = oldRackId ? rackMap[oldRackId] : null;
         const isFloor = target.type === "floor";
+
         newItems.push({
           ...JSON.parse(JSON.stringify(target)),
           id: newId,
@@ -755,6 +1290,14 @@ export function useSectorState() {
           groupId: newGroupId || target.groupId,
           folderId: newFolderId,
           folderName: newFolderName,
+          ...(mappedRack
+            ? {
+                isRackPallet: true,
+                rackId: mappedRack.newRackId,
+                parentFolderId: mappedRack.parentFolderId,
+                parentFolderName: mappedRack.parentFolderName,
+              }
+            : {}),
           name: itemName,
           position: [
             target.position?.[0] !== undefined ? target.position[0] : 0,
@@ -766,6 +1309,14 @@ export function useSectorState() {
             groupId: newGroupId || target.props?.groupId,
             folderId: newFolderId,
             folderName: newFolderName,
+            ...(mappedRack
+              ? {
+                  isRackPallet: true,
+                  rackId: mappedRack.newRackId,
+                  parentFolderId: mappedRack.parentFolderId,
+                  parentFolderName: mappedRack.parentFolderName,
+                }
+              : {}),
             colorSeed: Math.random(),
             ...(isFloor ? { isMain: false, isMainFloor: false } : {}),
           },
@@ -778,72 +1329,163 @@ export function useSectorState() {
         setTransformMode("translate");
       }
     },
-    [items, selectedIds, pushHistory]
+    [items, selectedIds, pushHistory, projectName]
   );
 
-  // Multiplicar colunas lateralmente (BoxModel conectando varais ou Gaveta G multiplicando torres)
+  // Multiplicar colunas lateralmente (BoxModel) ou alterar quantidade de colunas da Prateleira G (1 a 4 colunas)
   const multiplyColumns = useCallback(
-    (id, count = 2, customGap) => {
+    (id, count = 4, customGap) => {
       const target = items.find((it) => it.id === id);
-      if (!target || count < 2) return;
-
-      pushHistory(items);
+      if (!target) return;
 
       if (target.type === "drawer_g") {
+        // Limite rígido entre 1 e 4 colunas na Prateleira G
+        const targetCols = Math.min(4, Math.max(1, Math.round(Number(count) || 1)));
         const targetGroupId = target.groupId || target.props?.groupId;
-        // Se já estiver multiplicada (mais de 5 gavetas no mesmo grupo ou flag isMultiplied), bloqueia
-        if (target.isMultiplied || target.props?.isMultiplied) return;
-        if (targetGroupId) {
-          const groupCount = items.filter(
-            (it) => it.type === "drawer_g" && (it.groupId === targetGroupId || it.props?.groupId === targetGroupId)
-          ).length;
-          if (groupCount > 5) return;
-        }
+        const targetParentId = target.parentFolderId || target.props?.parentFolderId;
 
         const now = Date.now();
-        const masterGroupId = `drawer_group_${now}_${Math.floor(Math.random() * 10000)}`;
+        const masterGroupId =
+          targetGroupId || `drawer_group_${now}_${Math.floor(Math.random() * 10000)}`;
 
-        // Identifica o próximo número de Prateleira G disponível para a pasta
-        const existingFolderNames = new Set(
+        const existingParentFolderNames = new Set(
           items
-            .map((it) => it.folderName || it.props?.folderName)
+            .map((it) =>
+              (
+                it.parentFolderName ||
+                it.props?.parentFolderName ||
+                it.folderName ||
+                it.props?.folderName ||
+                ""
+              ).toUpperCase()
+            )
             .filter(Boolean)
         );
         let shelfNum = 1;
-        while (existingFolderNames.has(`Prateleira G ${shelfNum}`)) {
+        while (existingParentFolderNames.has(`PRATELEIRA G ${shelfNum}`)) {
           shelfNum++;
         }
-        const folderName = `Prateleira G ${shelfNum}`;
-        const folderId = `folder_drawer_${now}`;
+        const parentFolderName =
+          target.parentFolderName ||
+          target.props?.parentFolderName ||
+          `PRATELEIRA G ${shelfNum}`;
+        const parentFolderId = targetParentId || `folder_drawer_${now}`;
+        const defaultAddrCode = getDefaultAddressCode(projectName);
 
-        // Localizar todas as gavetas pertencentes à mesma coluna da gaveta alvo (mesmo X e Z aproximados)
-        const colItems = items.filter((it) => {
+        // Coleta todas as gavetas pertencentes à mesma prateleira G
+        const shelfDrawers = items.filter((it) => {
           if (it.type !== "drawer_g") return false;
           if (
             targetGroupId &&
             (it.groupId === targetGroupId || it.props?.groupId === targetGroupId)
           ) {
-            const dx = Math.abs((it.position?.[0] ?? 0) - (target.position?.[0] ?? 0));
-            const dz = Math.abs((it.position?.[2] ?? 0) - (target.position?.[2] ?? 0));
-            return dx < 0.05 && dz < 0.05;
+            return true;
+          }
+          if (
+            targetParentId &&
+            (it.parentFolderId === targetParentId ||
+              it.props?.parentFolderId === targetParentId)
+          ) {
+            return true;
           }
           return it.id === target.id;
         });
 
-        const sourceDrawers = colItems.length > 0 ? colItems : [target];
-        sourceDrawers.sort(
-          (a, b) => (a.props?.tierIndex ?? 0) - (b.props?.tierIndex ?? 0)
-        );
-
-        // Passo da coluna calculado exclusivamente pela configuração do DrawerGModel
-        const PASSO_COLUNA = getDrawerGColumnStep(customGap);
-
         const rot = target.rotation || [0, 0, 0];
-        const dir = new THREE.Vector3(PASSO_COLUNA, 0, 0).applyEuler(
+        const axisX = new THREE.Vector3(1, 0, 0).applyEuler(
           new THREE.Euler(rot[0] || 0, rot[1] || 0, rot[2] || 0)
         );
 
-        // Identifica maior número de Gaveta G existente no cenário para numeração sequencial
+        // Agrupa as gavetas por coluna ao longo do eixo local X da estante
+        const colBuckets = [];
+        shelfDrawers.forEach((d) => {
+          const p = d.position || [0, 0, 0];
+          const proj = p[0] * axisX.x + p[1] * axisX.y + p[2] * axisX.z;
+          let bucket = colBuckets.find((b) => Math.abs(b.proj - proj) < 0.15);
+          if (!bucket) {
+            bucket = { proj, items: [] };
+            colBuckets.push(bucket);
+          }
+          bucket.items.push(d);
+        });
+
+        colBuckets.sort((a, b) => a.proj - b.proj);
+        colBuckets.forEach((b) =>
+          b.items.sort((a, c) => (a.props?.tierIndex ?? 0) - (c.props?.tierIndex ?? 0))
+        );
+
+        const currentCols = colBuckets.length;
+        if (currentCols === 0 || targetCols === currentCols) return;
+
+        pushHistory(items);
+
+        const resolveDrawerAddrName = (drawer) => {
+          const raw = drawer.folderName || drawer.props?.folderName;
+          if (!raw || /^(PRATELEIRA G|Trilho)\s+\d+/i.test(raw)) {
+            return defaultAddrCode;
+          }
+          return raw;
+        };
+
+        if (targetCols < currentCols) {
+          // Reduz a quantidade de colunas removendo as colunas excedentes à direita
+          const removeIds = new Set();
+          for (let c = targetCols; c < currentCols; c++) {
+            colBuckets[c].items.forEach((d) => removeIds.add(d.id));
+          }
+
+          setItems((prev) =>
+            prev
+              .filter((it) => !removeIds.has(it.id))
+              .map((it) => {
+                if (
+                  it.type === "drawer_g" &&
+                  colBuckets.slice(0, targetCols).some((b) =>
+                    b.items.some((bi) => bi.id === it.id)
+                  )
+                ) {
+                  const childFolderId =
+                    it.folderId && !String(it.folderId).startsWith("folder_drawer_")
+                      ? it.folderId
+                      : `folder_addr_${it.id}`;
+                  const childFolderName = resolveDrawerAddrName(it);
+                  return {
+                    ...it,
+                    isMultiplied: true,
+                    groupId: masterGroupId,
+                    parentFolderId,
+                    parentFolderName,
+                    folderId: childFolderId,
+                    folderName: childFolderName,
+                    props: {
+                      ...it.props,
+                      isMultiplied: true,
+                      groupId: masterGroupId,
+                      parentFolderId,
+                      parentFolderName,
+                      folderId: childFolderId,
+                      folderName: childFolderName,
+                    },
+                  };
+                }
+                return it;
+              })
+          );
+
+          const fallbackId = colBuckets[0]?.items?.[0]?.id || null;
+          setSelectedIds((prev) => {
+            const kept = prev.filter((sid) => !removeIds.has(sid));
+            if (kept.length > 0) return kept;
+            return fallbackId ? [fallbackId] : [];
+          });
+          return;
+        }
+
+        // Aumenta até o limite máximo de 4 colunas
+        const anchorCol = colBuckets[0].items;
+        const PASSO_COLUNA = getDrawerGColumnStep(customGap);
+        const dir = axisX.clone().multiplyScalar(PASSO_COLUNA);
+
         const existingNumbers = items
           .filter((it) => it.type === "drawer_g")
           .map((it) => {
@@ -853,23 +1495,27 @@ export function useSectorState() {
         let nextNumber = Math.max(0, ...existingNumbers) + 1;
 
         const newItems = [];
-        for (let c = 1; c < count; c++) {
-          sourceDrawers.forEach((drawer, tierIdx) => {
+        for (let c = currentCols; c < targetCols; c++) {
+          anchorCol.forEach((drawer, tierIdx) => {
             const newId = `drawer_g-${now}-c${c}-${tierIdx + 1}`;
             const newPos = [
               Math.round((drawer.position[0] + c * dir.x) * 10000) / 10000,
               drawer.position[1],
               Math.round((drawer.position[2] + c * dir.z) * 10000) / 10000,
             ];
-            const newName = `Gaveta G ${nextNumber++}`;
+            const newName = DRAWER_G_STANDARD_NAME;
+            const childFolderId = `folder_addr_${newId}`;
+            const childFolderName = resolveDrawerAddrName(drawer);
 
             newItems.push({
               id: newId,
               type: "drawer_g",
               isMultiplied: true,
               groupId: masterGroupId,
-              folderId: folderId,
-              folderName: folderName,
+              parentFolderId,
+              parentFolderName,
+              folderId: childFolderId,
+              folderName: childFolderName,
               name: newName,
               position: newPos,
               rotation: [...(drawer.rotation || rot)],
@@ -877,30 +1523,42 @@ export function useSectorState() {
                 ...JSON.parse(JSON.stringify(drawer.props || {})),
                 isMultiplied: true,
                 groupId: masterGroupId,
-                folderId: folderId,
-                folderName: folderName,
+                parentFolderId,
+                parentFolderName,
+                folderId: childFolderId,
+                folderName: childFolderName,
                 tierIndex: drawer.props?.tierIndex ?? tierIdx,
+                colIndex: c,
               },
             });
           });
         }
 
-        const sourceIds = new Set(sourceDrawers.map((sd) => sd.id));
+        const existingShelfIds = new Set(shelfDrawers.map((sd) => sd.id));
         setItems((prev) => {
           const updated = prev.map((it) => {
-            if (sourceIds.has(it.id)) {
+            if (existingShelfIds.has(it.id)) {
+              const childFolderId =
+                it.folderId && !String(it.folderId).startsWith("folder_drawer_")
+                  ? it.folderId
+                  : `folder_addr_${it.id}`;
+              const childFolderName = resolveDrawerAddrName(it);
               return {
                 ...it,
                 isMultiplied: true,
                 groupId: masterGroupId,
-                folderId: folderId,
-                folderName: folderName,
+                parentFolderId,
+                parentFolderName,
+                folderId: childFolderId,
+                folderName: childFolderName,
                 props: {
                   ...it.props,
                   isMultiplied: true,
                   groupId: masterGroupId,
-                  folderId: folderId,
-                  folderName: folderName,
+                  parentFolderId,
+                  parentFolderName,
+                  folderId: childFolderId,
+                  folderName: childFolderName,
                 },
               };
             }
@@ -909,10 +1567,12 @@ export function useSectorState() {
           return [...updated, ...newItems];
         });
 
-        // Mantém a gaveta alvo selecionada para permitir edição/renomeação pontual
         setSelectedIds([target.id]);
         return;
       }
+
+      if (count < 2) return;
+      pushHistory(items);
 
       const targetGroupId = target.groupId || target.props?.groupId;
       // Se já estiver multiplicada (mais de 1 caixa no mesmo grupo ou conexões laterais ou flag isMultiplied), bloqueia
@@ -925,18 +1585,12 @@ export function useSectorState() {
       }
       if (target.props?.connectedLeft || target.props?.connectedRight) return;
 
-      const CAIXA_LARGURA = 0.298096 * 1.95; // 0.5812872
-      const GAP_X = customGap !== undefined ? Number(customGap) : 0.003;
+      const GAP_X = customGap !== undefined ? Number(customGap) : GAP_Y;
       const PASSO_COLUNA = CAIXA_LARGURA + GAP_X;
       const rot = target.rotation || [0, 0, 0];
       const dir = new THREE.Vector3(PASSO_COLUNA, 0, 0).applyEuler(
         new THREE.Euler(rot[0] || 0, rot[1] || 0, rot[2] || 0)
       );
-
-      const rawBaseName = (target.name || "Caixas Brancas")
-        .replace(/\s*\d+$/, "")
-        .trim();
-      const baseName = rawBaseName || "Caixas Brancas";
 
       const now = Date.now();
 
@@ -946,33 +1600,56 @@ export function useSectorState() {
 
       const uniqueGroupId = `box_group_${now}_${Math.floor(Math.random() * 10000)}`;
 
-      // Identifica o próximo número de Trilho disponível para a pasta
+      // Identifica o próximo número de Trilho disponível para a pasta pai
       const existingFolderNames = new Set(
         items
-          .map((it) => it.folderName || it.props?.folderName)
+          .map(
+            (it) =>
+              it.parentFolderName ||
+              it.props?.parentFolderName ||
+              it.folderName ||
+              it.props?.folderName
+          )
           .filter(Boolean)
       );
       let railNum = 1;
       while (existingFolderNames.has(`Trilho ${railNum}`)) {
         railNum++;
       }
-      const folderName = `Trilho ${railNum}`;
-      const folderId = `folder_box_${now}`;
+      const parentFolderName = `Trilho ${railNum}`;
+      const parentFolderId = `folder_box_${now}`;
+      const defaultAddrCode = getDefaultAddressCode(projectName);
+      const baseBoxAddrName =
+        target.folderName && !/^(PRATELEIRA G|Trilho)\s+\d+/i.test(target.folderName)
+          ? target.folderName
+          : target.props?.folderName && !/^(PRATELEIRA G|Trilho)\s+\d+/i.test(target.props.folderName)
+            ? target.props.folderName
+            : defaultAddrCode;
+      const origBoxFolderId =
+        target.folderId && !String(target.folderId).startsWith("folder_box_")
+          ? target.folderId
+          : `folder_addr_${target.id}`;
 
-      // Atualiza o item original para conter o groupId, folderId e ser a Coluna 1 do grupo
+      const boxCodeName = getBoxRailAddressCodeName(target.props);
+
+      // Atualiza o item original para manter seu endereço filho e entrar na pasta pai 'Trilho N'
       const updatedOriginal = {
         ...target,
         isMultiplied: true,
         groupId: uniqueGroupId,
-        folderId: folderId,
-        folderName: folderName,
-        name: target.name?.match(/\s+\d+$/) ? target.name : `${baseName} 1`,
+        parentFolderId,
+        parentFolderName,
+        folderId: origBoxFolderId,
+        folderName: baseBoxAddrName,
+        name: boxCodeName,
         props: {
           ...target.props,
           isMultiplied: true,
           groupId: uniqueGroupId,
-          folderId: folderId,
-          folderName: folderName,
+          parentFolderId,
+          parentFolderName,
+          folderId: origBoxFolderId,
+          folderName: baseBoxAddrName,
           rail: hasRail,
           trilho: hasRail,
           varal: hasVaral,
@@ -983,7 +1660,7 @@ export function useSectorState() {
         },
       };
 
-      // Cria as count - 1 novas colunas à direita
+      // Cria as count - 1 novas colunas à direita, cada uma com sua pasta filha de endereço
       const newItems = [];
       const newIds = [target.id];
       for (let i = 1; i < count; i++) {
@@ -995,6 +1672,7 @@ export function useSectorState() {
 
         const isLast = i === count - 1;
         const colId = `box-${now}-${i}`;
+        const childFolderId = `folder_addr_${colId}`;
         newIds.push(colId);
 
         newItems.push({
@@ -1002,17 +1680,21 @@ export function useSectorState() {
           type: "box",
           isMultiplied: true,
           groupId: uniqueGroupId,
-          folderId: folderId,
-          folderName: folderName,
-          name: `${baseName} ${i + 1}`,
+          parentFolderId,
+          parentFolderName,
+          folderId: childFolderId,
+          folderName: baseBoxAddrName,
+          name: boxCodeName,
           position: colPos,
           rotation: [...rot],
           props: {
             ...JSON.parse(JSON.stringify(target.props || {})),
             isMultiplied: true,
             groupId: uniqueGroupId,
-            folderId: folderId,
-            folderName: folderName,
+            parentFolderId,
+            parentFolderName,
+            folderId: childFolderId,
+            folderName: baseBoxAddrName,
             colorSeed: Math.random(),
             rail: hasRail,
             trilho: hasRail,
@@ -1033,7 +1715,7 @@ export function useSectorState() {
       // Mantém a caixa alvo selecionada
       setSelectedIds([target.id]);
     },
-    [items, pushHistory]
+    [items, pushHistory, projectName]
   );
 
   // Copy item to clipboard (Ctrl + C) - supports multiple items and full group expansion
@@ -1043,24 +1725,33 @@ export function useSectorState() {
         selectedIds.length > 1 && (!id || selectedIds.includes(id))
           ? selectedIds
           : id
-          ? [id]
-          : selectedIds;
+            ? [id]
+            : selectedIds;
 
       if (idsToCopy.length === 0) return null;
 
-      // Expand to include the entire group for any grouped item (e.g. Gaveta G multiplication)
+      // Expand to include the entire group and any rack + attached rack pallets
       const groupIds = new Set();
+      const rackIds = new Set();
       idsToCopy.forEach((tid) => {
         const it = items.find((x) => x.id === tid);
         const gid = it?.groupId || it?.props?.groupId;
         if (gid) groupIds.add(gid);
+        if (it?.type === "rack") rackIds.add(it.id);
       });
 
-      let fullList = items.filter((it) => idsToCopy.includes(it.id));
-      if (groupIds.size > 0) {
+      let fullList = items.filter((it) => {
+        if (!idsToCopy.includes(it.id)) return false;
+        if (isItemMovementLocked(it)) {
+          return rackIds.has(it.rackId || it.props?.rackId);
+        }
+        return true;
+      });
+      if (groupIds.size > 0 || rackIds.size > 0) {
         const groupItems = items.filter((it) => {
           const gid = it.groupId || it.props?.groupId;
-          return gid && groupIds.has(gid);
+          const rid = it.rackId || it.props?.rackId;
+          return (gid && groupIds.has(gid)) || (rid && rackIds.has(rid));
         });
         const map = new Map();
         fullList.forEach((it) => map.set(it.id, it));
@@ -1084,7 +1775,7 @@ export function useSectorState() {
     [items, selectedIds]
   );
 
-  // Paste item from clipboard (Ctrl + V) - creates an independent copy with fresh group IDs
+  // Paste item from clipboard (Ctrl + V) - creates an independent copy with fresh group/rack IDs
   const pasteItem = useCallback(() => {
     let targets = clipboardRef.current;
     if (!targets && typeof window !== "undefined") {
@@ -1109,17 +1800,15 @@ export function useSectorState() {
     const newItems = [];
     const newIds = [];
     const groupMap = {};
+    const rackMap = {};
 
-    // Calculate sequential numbering for Gaveta G if copying drawer_g
-    const existingNumbers = items
-      .filter((it) => it.type === "drawer_g")
-      .map((it) => {
-        const m = it.name?.match(/Gaveta\s+G\s+(\d+)/i);
-        return m ? parseInt(m[1], 10) : 0;
-      });
-    let nextDrawerNumber = Math.max(0, ...existingNumbers) + 1;
+    const orderedList = [...list].sort((a, b) => {
+      const ra = a?.type === "rack" ? 0 : 1;
+      const rb = b?.type === "rack" ? 0 : 1;
+      return ra - rb;
+    });
 
-    list.forEach((target, idx) => {
+    orderedList.forEach((target, idx) => {
       const newId = `${target.type}-${timestamp}-${idx}`;
       newIds.push(newId);
 
@@ -1134,15 +1823,45 @@ export function useSectorState() {
 
       let itemName = target.name;
       if (target.type === "drawer_g") {
-        itemName = `Gaveta G ${nextDrawerNumber++}`;
+        itemName = target.name || DRAWER_G_STANDARD_NAME;
+      } else if (target.type === "pallet") {
+        itemName = resolvePalletName(target.props);
+      } else if (target.type === "box") {
+        itemName = getBoxRailAddressCodeName(target.props);
       } else if (!itemName?.includes("(Cópia)")) {
         itemName = `${itemName || target.type} (Cópia)`;
       }
+
+      if (target.type === "rack") {
+        rackMap[target.id] = {
+          newRackId: newId,
+          parentFolderId: `folder_rack_${newId}`,
+          parentFolderName: itemName.toUpperCase(),
+        };
+      }
+
+      const oldRackId = target.rackId || target.props?.rackId;
+      const mappedRack = oldRackId ? rackMap[oldRackId] : null;
+      const isAddressType = isAddressItemType(target.type);
+      const newFolderId = isAddressType ? `folder_addr_${newId}` : undefined;
+      const newFolderName = isAddressType
+        ? target.folderName || target.props?.folderName || getDefaultAddressCode(projectName)
+        : undefined;
 
       newItems.push({
         ...JSON.parse(JSON.stringify(target)),
         id: newId,
         groupId: newGroupId || target.groupId,
+        folderId: newFolderId,
+        folderName: newFolderName,
+        ...(mappedRack
+          ? {
+              isRackPallet: true,
+              rackId: mappedRack.newRackId,
+              parentFolderId: mappedRack.parentFolderId,
+              parentFolderName: mappedRack.parentFolderName,
+            }
+          : {}),
         name: itemName,
         position: [
           target.position?.[0] !== undefined ? target.position[0] : 0,
@@ -1152,6 +1871,16 @@ export function useSectorState() {
         props: {
           ...(target.props ? JSON.parse(JSON.stringify(target.props)) : {}),
           groupId: newGroupId || target.props?.groupId,
+          folderId: newFolderId,
+          folderName: newFolderName,
+          ...(mappedRack
+            ? {
+                isRackPallet: true,
+                rackId: mappedRack.newRackId,
+                parentFolderId: mappedRack.parentFolderId,
+                parentFolderName: mappedRack.parentFolderName,
+              }
+            : {}),
           colorSeed: Math.random(),
         },
       });
@@ -1163,7 +1892,7 @@ export function useSectorState() {
 
     clipboardRef.current = newItems;
     return newItems;
-  }, [items, pushHistory]);
+  }, [items, pushHistory, projectName]);
 
   // Undo last action (Ctrl + Z)
   const undo = useCallback(() => {
@@ -1187,29 +1916,46 @@ export function useSectorState() {
     return true;
   }, [items]);
 
-  // Remove item (supports single or multi-selected items, and cleans up full group)
+  // Remove item (supports single or multi-selected items, cleans up full group and rack + attached pallets)
   const removeItem = useCallback(
     (id) => {
       let idsToRemove =
         selectedIds.length > 1 && (!id || selectedIds.includes(id))
           ? selectedIds
           : id
-          ? [id]
-          : selectedIds;
+            ? [id]
+            : selectedIds;
 
       if (idsToRemove.length === 0) return;
 
-      // Se algum item pertencer a um grupo (ex: torre de Gaveta G), remove todos do grupo juntos
       const groupIds = new Set();
+      const rackIds = new Set();
       idsToRemove.forEach((tid) => {
         const it = items.find((x) => x.id === tid);
         const gid = it?.groupId || it?.props?.groupId;
         if (gid) groupIds.add(gid);
+        if (it?.type === "rack") rackIds.add(it.id);
       });
 
-      if (groupIds.size > 0) {
+      // Pallets acoplados a um Porta-Paletes so podem ser removidos junto com o proprio Porta-Paletes
+      idsToRemove = idsToRemove.filter((tid) => {
+        const it = items.find((x) => x.id === tid);
+        if (!it) return false;
+        if (isItemMovementLocked(it)) {
+          return rackIds.has(it.rackId || it.props?.rackId);
+        }
+        return true;
+      });
+
+      if (idsToRemove.length === 0) return;
+
+      if (groupIds.size > 0 || rackIds.size > 0) {
         const extraIds = items
-          .filter((it) => groupIds.has(it.groupId || it.props?.groupId))
+          .filter((it) => {
+            const gid = it.groupId || it.props?.groupId;
+            const rid = it.rackId || it.props?.rackId;
+            return (gid && groupIds.has(gid)) || (rid && rackIds.has(rid));
+          })
           .map((it) => it.id);
         idsToRemove = [...new Set([...idsToRemove, ...extraIds])];
       }
@@ -1228,8 +1974,8 @@ export function useSectorState() {
         targetIds && targetIds.length >= 2
           ? targetIds
           : selectedIds.length >= 2
-          ? selectedIds
-          : [];
+            ? selectedIds
+            : [];
 
       if (idsToJoin.length < 2) return null;
 
@@ -1381,12 +2127,14 @@ export function useSectorState() {
           p.type === "wall"
             ? "Parede"
             : p.type === "bar"
-            ? "Barra"
-            : p.type === "cube"
-            ? "Cubo"
-            : p.type === "floor"
-            ? "Piso"
-            : "Modelo";
+              ? "Barra"
+              : p.type === "cube"
+                ? "Cubo"
+                : p.type === "table"
+                  ? "Mesa"
+                  : p.type === "floor"
+                    ? "Piso"
+                    : "Modelo";
 
         return {
           id: `${p.type}-${timestamp}-${idx}`,
@@ -1418,12 +2166,38 @@ export function useSectorState() {
     [items, selectedIds, pushHistory]
   );
 
-  // Toggle item visibility
+  // Toggle item or folder (array of IDs) visibility
   const toggleVisibility = useCallback(
-    (id) => {
+    (idOrIds) => {
+      if (Array.isArray(idOrIds)) {
+        const idSet = new Set(idOrIds);
+        if (idSet.size === 0) return;
+        pushHistory(items);
+        setItems((prev) => {
+          const targets = prev.filter((it) => idSet.has(it.id));
+          const allHidden =
+            targets.length > 0 && targets.every((it) => Boolean(it.hidden));
+          const nextHidden = !allHidden;
+          return prev.map((it) =>
+            idSet.has(it.id) ? { ...it, hidden: nextHidden } : it
+          );
+        });
+        return;
+      }
+
+      if (!idOrIds) return;
       pushHistory(items);
+      const targetItem = items.find((it) => it.id === idOrIds);
+      const nextHidden = !targetItem?.hidden;
+      const isRack = targetItem?.type === "rack";
       setItems((prev) =>
-        prev.map((it) => (it.id === id ? { ...it, hidden: !it.hidden } : it))
+        prev.map((it) => {
+          if (it.id === idOrIds) return { ...it, hidden: nextHidden };
+          if (isRack && (it.rackId === idOrIds || it.props?.rackId === idOrIds)) {
+            return { ...it, hidden: nextHidden };
+          }
+          return it;
+        })
       );
     },
     [items, pushHistory]
@@ -1513,8 +2287,18 @@ export function useSectorState() {
     [items, pushHistory]
   );
 
-  const selectedItem = items.find((it) => it.id === selectedId) || null;
-  const selectedItems = items.filter((it) => selectedIds.includes(it.id));
+  const selectedIdsSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedItem = useMemo(
+    () => (selectedId ? items.find((it) => it.id === selectedId) || null : null),
+    [items, selectedId]
+  );
+  const selectedItems = useMemo(
+    () =>
+      selectedIdsSet.size === 0
+        ? []
+        : items.filter((it) => selectedIdsSet.has(it.id)),
+    [items, selectedIdsSet]
+  );
 
   return {
     items,

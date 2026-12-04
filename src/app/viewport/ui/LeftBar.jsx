@@ -7,7 +7,7 @@ import { Icon } from "@iconify/react";
 const CATALOG_ITEMS = [
   {
     type: "pallet",
-    name: "Pallet Madeira",
+    name: "Pallet de Madeira",
     icon: "fa7-solid:pallet",
   },
   {
@@ -17,12 +17,12 @@ const CATALOG_ITEMS = [
   },
   {
     type: "box",
-    name: "Caixa Branca",
+    name: "Caixa Plástica",
     icon: "at-icons:cube",
   },
   {
     type: "drawer_g",
-    name: "Gaveta G",
+    name: "Prateleira G",
     icon: "lucide:inbox",
   },
   {
@@ -34,6 +34,16 @@ const CATALOG_ITEMS = [
     type: "cube",
     name: "Cubo",
     icon: "lucide:box",
+  },
+  {
+    type: "table",
+    name: "Mesa",
+    icon: "mdi:desk",
+  },
+  {
+    type: "rack",
+    name: "Porta-Paletes",
+    icon: "lucide:layers",
   },
 ];
 

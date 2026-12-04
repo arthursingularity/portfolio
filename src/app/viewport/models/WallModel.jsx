@@ -1,19 +1,13 @@
 "use client";
 
 import React, { useMemo } from "react";
-import * as THREE from "three";
+import { getSharedStandardMaterial } from "./materialCache";
 
 /**
  * WallModel (Parede Arquitetônica / Industrial)
  * Componente 3D para paredes com dimensões e acabamento customizáveis.
- *
- * Props:
- * - width: Largura / Espessura [m] (ex: 0.20m = 20cm)
- * - height: Altura [m] (ex: 2.80m)
- * - depth: Comprimento / Extensão [m] (ex: 4.00m)
- * - color: Cor da parede (hex)
  */
-export default function WallModel({
+function WallModel({
   width = 0.2,
   height = 2.8,
   depth = 4.0,
@@ -25,7 +19,7 @@ export default function WallModel({
 
   const material = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      getSharedStandardMaterial({
         color: color || "#d1d5db",
         roughness: 0.88,
         metalness: 0.04,
@@ -41,3 +35,5 @@ export default function WallModel({
     </group>
   );
 }
+
+export default React.memo(WallModel);

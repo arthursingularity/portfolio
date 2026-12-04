@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Icon } from "@iconify/react";
 
 export default function TopBar({
-  projectName = "setor_principal",
+  projectName = "33",
   setProjectName,
   saveStatus = "idle",
   onSave,
@@ -65,7 +65,7 @@ export default function TopBar({
         <div className="flex items-center h-full">
           {/* Logo Arthur */}
           <div className="flex items-center justify-center">
-            <img src={'/imagens/logo.svg'} className="h-[15px] w-fit shrink-0 buttonHover"/>
+            <img src={'/imagens/logo.svg'} className="h-[15px] w-fit shrink-0 buttonHover" />
           </div>
 
           {/* ── Menus Principais: File, Edit, Render, Window, Help ── */}
@@ -76,9 +76,8 @@ export default function TopBar({
                 type="button"
                 onClick={() => toggleMenu("file")}
                 onMouseEnter={() => handleMenuHover("file")}
-                className={`px-2 py-0.5 rounded-[3px] text-zinc-300 hover:text-white cursor-pointer ${
-                  openMenu === "file" ? "bg-[#34343a] text-white" : "hover:bg-white/[0.06]"
-                }`}
+                className={`px-2 py-0.5 rounded-[3px] text-zinc-300 hover:text-white cursor-pointer ${openMenu === "file" ? "bg-[#34343a] text-white" : "hover:bg-white/[0.06]"
+                  }`}
               >
                 File
               </button>
@@ -139,9 +138,8 @@ export default function TopBar({
                 type="button"
                 onClick={() => toggleMenu("edit")}
                 onMouseEnter={() => handleMenuHover("edit")}
-                className={`px-2 py-0.5 rounded-[3px] text-zinc-300 hover:text-white cursor-pointer ${
-                  openMenu === "edit" ? "bg-[#34343a] text-white" : "hover:bg-white/[0.06]"
-                }`}
+                className={`px-2 py-0.5 rounded-[3px] text-zinc-300 hover:text-white cursor-pointer ${openMenu === "edit" ? "bg-[#34343a] text-white" : "hover:bg-white/[0.06]"
+                  }`}
               >
                 Edit
               </button>
@@ -247,9 +245,8 @@ export default function TopBar({
                 type="button"
                 onClick={() => toggleMenu("window")}
                 onMouseEnter={() => handleMenuHover("window")}
-                className={`px-2 py-0.5 rounded-[3px] text-zinc-300 hover:text-white cursor-pointer ${
-                  openMenu === "window" ? "bg-[#34343a] text-white" : "hover:bg-white/[0.06]"
-                }`}
+                className={`px-2 py-0.5 rounded-[3px] text-zinc-300 hover:text-white cursor-pointer ${openMenu === "window" ? "bg-[#34343a] text-white" : "hover:bg-white/[0.06]"
+                  }`}
               >
                 Janela
               </button>
@@ -260,9 +257,9 @@ export default function TopBar({
                     onClick={() => {
                       if (typeof document !== "undefined") {
                         if (!document.fullscreenElement) {
-                          document.documentElement.requestFullscreen().catch(() => {});
+                          document.documentElement.requestFullscreen().catch(() => { });
                         } else {
-                          document.exitFullscreen().catch(() => {});
+                          document.exitFullscreen().catch(() => { });
                         }
                       }
                       closeMenus();
@@ -295,9 +292,8 @@ export default function TopBar({
                 type="button"
                 onClick={() => toggleMenu("help")}
                 onMouseEnter={() => handleMenuHover("help")}
-                className={`px-2 py-0.5 rounded-[3px] text-zinc-300 hover:text-white cursor-pointer ${
-                  openMenu === "help" ? "bg-[#34343a] text-white" : "hover:bg-white/[0.06]"
-                }`}
+                className={`px-2 py-0.5 rounded-[3px] text-zinc-300 hover:text-white cursor-pointer ${openMenu === "help" ? "bg-[#34343a] text-white" : "hover:bg-white/[0.06]"
+                  }`}
               >
                 Atalhos
               </button>

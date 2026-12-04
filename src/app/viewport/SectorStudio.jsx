@@ -9,7 +9,7 @@ import TransformPopup from "./ui/popups/TransformPopup";
 import FloorMarkingPopup from "./ui/popups/FloorMarkingPopup";
 import FpsCounter from "./ui/FpsCounter";
 import TopBar from "./ui/TopBar";
-import { useSectorState } from "./state/sectorState";
+import { useSectorState, isItemMovementLocked } from "./state/sectorState";
 import { saveSectorGlb, importProjectFile } from "./state/exportGlb";
 import LeftBar from "./ui/LeftBar";
 import { isModelResizable } from "./models/modelTypes";
@@ -28,13 +28,13 @@ export default function SectorStudio() {
       try {
         return (
           localStorage.getItem("sector_studio_project_name") ||
-          "setor_principal"
+          "33"
         );
       } catch (e) {
-        return "setor_principal";
+        return "33";
       }
     }
-    return "setor_principal";
+    return "33";
   });
 
   useEffect(() => {
@@ -77,7 +77,7 @@ export default function SectorStudio() {
     redo,
     copyItem,
     pasteItem,
-  } = useSectorState();
+  } = useSectorState(projectName);
 
   const fileInputRef = useRef(null);
   const dragCounterRef = useRef(0);
@@ -141,7 +141,7 @@ export default function SectorStudio() {
       const nameToUse = (
         customFilename ||
         projectName ||
-        "setor_principal"
+        "33"
       ).trim();
       const filename = nameToUse.toLowerCase().endsWith(".glb")
         ? nameToUse
@@ -232,8 +232,8 @@ export default function SectorStudio() {
         selectedItems && selectedItems.length > 0
           ? selectedItems
           : selectedItem
-          ? [selectedItem]
-          : [];
+            ? [selectedItem]
+            : [];
       const canScale =
         activeTargets.length > 0 &&
         activeTargets.every((it) => isModelResizable(it));
@@ -345,8 +345,8 @@ export default function SectorStudio() {
           selectedItems && selectedItems.length > 0
             ? selectedItems
             : selectedItem
-            ? [selectedItem]
-            : [];
+              ? [selectedItem]
+              : [];
         const canScale =
           activeTargets.length > 0 &&
           activeTargets.every((it) => isModelResizable(it));
@@ -363,8 +363,16 @@ export default function SectorStudio() {
         !e.metaKey &&
         !e.shiftKey
       ) {
-        const hasSelection = (selectedIds && selectedIds.length > 0) || selectedId;
-        if (hasSelection && (transformMode === "translate" || isModalGrab)) {
+        const currentTargets =
+          selectedItems && selectedItems.length > 0
+            ? selectedItems
+            : selectedItem
+              ? [selectedItem]
+              : [];
+        const hasMovableSelection = currentTargets.some(
+          (it) => !isItemMovementLocked(it)
+        );
+        if (hasMovableSelection && (transformMode === "translate" || isModalGrab)) {
           e.preventDefault();
           if (!isModalGrab) {
             setTransformMode("translate");
@@ -378,8 +386,16 @@ export default function SectorStudio() {
         !e.metaKey &&
         !e.shiftKey
       ) {
-        const hasSelection = (selectedIds && selectedIds.length > 0) || selectedId;
-        if (hasSelection && (transformMode === "translate" || isModalGrab)) {
+        const currentTargets =
+          selectedItems && selectedItems.length > 0
+            ? selectedItems
+            : selectedItem
+              ? [selectedItem]
+              : [];
+        const hasMovableSelection = currentTargets.some(
+          (it) => !isItemMovementLocked(it)
+        );
+        if (hasMovableSelection && (transformMode === "translate" || isModalGrab)) {
           e.preventDefault();
           if (!isModalGrab) {
             setTransformMode("translate");
@@ -393,8 +409,16 @@ export default function SectorStudio() {
         !e.metaKey &&
         !e.shiftKey
       ) {
-        const hasSelection = (selectedIds && selectedIds.length > 0) || selectedId;
-        if (hasSelection && (transformMode === "translate" || isModalGrab)) {
+        const currentTargets =
+          selectedItems && selectedItems.length > 0
+            ? selectedItems
+            : selectedItem
+              ? [selectedItem]
+              : [];
+        const hasMovableSelection = currentTargets.some(
+          (it) => !isItemMovementLocked(it)
+        );
+        if (hasMovableSelection && (transformMode === "translate" || isModalGrab)) {
           e.preventDefault();
           if (!isModalGrab) {
             setTransformMode("translate");
@@ -410,6 +434,15 @@ export default function SectorStudio() {
         transformMode === "translate" &&
         (selectedIds.length > 0 || selectedId)
       ) {
+        const activeTargets = (
+          selectedItems.length > 0
+            ? selectedItems
+            : selectedItem
+              ? [selectedItem]
+              : []
+        ).filter((it) => !isItemMovementLocked(it));
+        if (activeTargets.length === 0) return;
+
         e.preventDefault();
         const step = 0.025;
         let deltaX = 0;
@@ -431,12 +464,6 @@ export default function SectorStudio() {
           if (e.key === "ArrowDown") deltaZ = step;
         }
 
-        const activeTargets =
-          selectedItems.length > 0
-            ? selectedItems
-            : selectedItem
-            ? [selectedItem]
-            : [];
         if (activeTargets.length > 1) {
           const updates = activeTargets.map((it) => ({
             id: it.id,
@@ -555,9 +582,33 @@ export default function SectorStudio() {
     controls.update();
   };
 
-  const handleResetCamera = () => {
+  const handleResetCamera = useCallback(() => {
     setCameraView("isometric");
-  };
+  }, []);
+
+  const handleOutlinerSelect = useCallback(
+    (id, isMulti) => {
+      if (Array.isArray(id)) {
+        setSelectedIds(id);
+      } else {
+        setSelectedId(id, isMulti);
+      }
+      setTransformMode("translate");
+    },
+    [setSelectedIds, setSelectedId, setTransformMode]
+  );
+
+  const handleOutlinerSelectMultiple = useCallback(
+    (ids) => {
+      setSelectedIds(ids);
+      setTransformMode("translate");
+    },
+    [setSelectedIds, setTransformMode]
+  );
+
+  const handleCloseProperties = useCallback(() => {
+    setSelectedId(null);
+  }, [setSelectedId]);
 
   return (
     <div
@@ -605,7 +656,7 @@ export default function SectorStudio() {
       />
 
       {/* ── As 3 Seções do Studio (Cenário 3D, Outliner e Inspector) ── */}
-      <div className="flex-1 min-h-0 p-2 pt-2 grid grid-cols-[1fr_280px] grid-rows-[1fr_1fr] gap-2">
+      <div className="flex-1 min-h-0 p-2 pt-2 grid grid-cols-[1fr_310px] grid-rows-[1fr_1fr] gap-2">
         {/* ── Seção Esquerda: Cenário 3D (Cobre a altura total - rows 1 e 2) ── */}
         <div
           ref={viewportRef}
@@ -671,6 +722,7 @@ export default function SectorStudio() {
             controlsRef={controlsRef}
             exportGroupRef={exportGroupRef}
             targetRegistryRef={targetRegistryRef}
+            projectName={projectName}
           />
 
           {/* ── Popups Fixos (Canto Inferior Direito do Cenário 3D) ── */}
@@ -711,18 +763,8 @@ export default function SectorStudio() {
             items={items}
             selectedId={selectedId}
             selectedIds={selectedIds}
-            onSelect={(id, isMulti) => {
-              if (Array.isArray(id)) {
-                setSelectedIds(id);
-              } else {
-                setSelectedId(id, isMulti);
-              }
-              setTransformMode("translate");
-            }}
-            onSelectMultiple={(ids) => {
-              setSelectedIds(ids);
-              setTransformMode("translate");
-            }}
+            onSelect={handleOutlinerSelect}
+            onSelectMultiple={handleOutlinerSelectMultiple}
             onToggleVisibility={toggleVisibility}
             onDuplicate={duplicateItem}
             onUpdateName={updateName}
@@ -748,7 +790,7 @@ export default function SectorStudio() {
             onDuplicate={duplicateItem}
             onSeparateItem={separateItem}
             onDelete={removeItem}
-            onClose={() => setSelectedId(null)}
+            onClose={handleCloseProperties}
             onMultiplyColumns={multiplyColumns}
           />
         </div>

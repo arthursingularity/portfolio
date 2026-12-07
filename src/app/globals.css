@@ -5,7 +5,7 @@ nextjs-portal {
 }
 
 .buttonHover:hover {
-  filter: brightness(80%);
+  filter: brightness(90%);
   cursor: pointer;
 }
 

@@ -59,10 +59,12 @@ ${HISTORY_SECTION_HEADER}
 `;
 
 const EQUALIZATION_JSON_CONTRACT = `
-IMPORTANTE SOBRE O FORMATO DE SAÍDA TÉCNICA DA API:
-Execute todos os cálculos passo a passo no campo "raciocinio" aplicando rigorosamente as regras e fórmulas do Brain acima, e retorne EXCLUSIVAMENTE um JSON válido com esta estrutura:
+IMPORTANTE SOBRE HIERARQUIA E FORMATO DE SAÍDA TÉCNICA DA API:
+1. HIERARQUIA SOBERANA: As regras da seção "## 4. REGRAS APRENDIDAS NO TREINAMENTO MANUAL" têm PRECEDÊNCIA ABSOLUTA sobre todas as regras e fórmulas da seção 2. Se uma regra aprendida determinar arredondamentos (mesmo que a soma da bobina varie ligeiramente de Q), priorização de um produto sobre outro ou critérios que não equalizem os "Dias final", OBEDEÇA RIGOROSAMENTE às regras aprendidas.
+2. Execute todos os cálculos passo a passo no campo "raciocinio" aplicando primeiro as regras da seção 4 e, no que não conflitar, as regras da seção 2.
+3. Retorne EXCLUSIVAMENTE um JSON válido com esta estrutura:
 {
-  "raciocinio": "Passo a passo matemático completo com DiasAtual, cálculo de T, exclusões (se DiasAtual >= T), aplicação de regras aprendidas, Bobina alocada, Produção recomendada e verificação final dos Dias final.",
+  "raciocinio": "Passo a passo matemático completo explicando o cálculo base e a aplicação explícita de cada regra aprendida da seção 4.",
   "itens": [
     {
       "descricaoProduto": "Descrição exata do produto",
@@ -368,17 +370,33 @@ function reconcileAiEqualization(rawText, { bobina, produtos }, hasLearnedRules)
         ) || aiItens[idx];
 
       const rawBob = Number(match?.bobinaAlocada);
-      const rawProd = Number(match?.producaoRecomendada);
-      if (!Number.isFinite(rawBob) || rawBob < 0) return null;
+      const rawProd = Number(match?.producaoRecomendada ?? match?.producaoSugerida);
 
-      const bobinaAlocada = Math.round(rawBob * 100) / 100;
-      const expectedProd = Math.round(bobinaAlocada / prod.consumoBobina);
-      const qtdProduzir =
-        Number.isFinite(rawProd) &&
-        rawProd >= 0 &&
-        Math.abs(rawProd - expectedProd) <= Math.max(5, expectedProd * 0.01)
-          ? Math.round(rawProd)
-          : expectedProd;
+      const hasValidBob = Number.isFinite(rawBob) && rawBob >= 0;
+      const hasValidProd = Number.isFinite(rawProd) && rawProd >= 0;
+      if (!hasValidBob && !hasValidProd) return null;
+
+      let qtdProduzir;
+      let bobinaAlocada;
+
+      if (hasLearnedRules && hasValidProd) {
+        // Com regras aprendidas, confia na quantidade definida pela IA
+        qtdProduzir = Math.round(rawProd);
+        bobinaAlocada = hasValidBob
+          ? Math.round(rawBob * 100) / 100
+          : Math.round(qtdProduzir * prod.consumoBobina * 100) / 100;
+      } else {
+        bobinaAlocada = hasValidBob
+          ? Math.round(rawBob * 100) / 100
+          : Math.round(Math.round(rawProd) * prod.consumoBobina * 100) / 100;
+        const expectedProd = Math.round(bobinaAlocada / prod.consumoBobina);
+        qtdProduzir =
+          hasValidProd &&
+          Math.abs(rawProd - expectedProd) <= Math.max(5, expectedProd * 0.01)
+            ? Math.round(rawProd)
+            : expectedProd;
+      }
+
       const diasFinal = (prod.saldo + qtdProduzir) / prod.consumoDiario;
 
       return {
@@ -398,12 +416,13 @@ function reconcileAiEqualization(rawText, { bobina, produtos }, hasLearnedRules)
     }
 
     const totalBobinaAlocada = mapped.reduce((acc, it) => acc + it.bobinaAlocada, 0);
-    if (totalBobinaAlocada > bobina.quantidade + 0.05) {
-      return solveWaterFillingEqualization({ bobina, produtos });
-    }
 
-    // Sem regras customizadas no Brain, todos os itens que receberam bobina devem convergir aos mesmos dias finais
+    // Trava matemática estrita (water-filling e limite exato de Q) aplicada apenas quando NÃO há regras aprendidas
     if (!hasLearnedRules) {
+      if (totalBobinaAlocada > bobina.quantidade + 0.05) {
+        return solveWaterFillingEqualization({ bobina, produtos });
+      }
+
       const allocatedDays = mapped
         .filter((it) => it.bobinaAlocada > 0)
         .map((it) => it.diasFinal);

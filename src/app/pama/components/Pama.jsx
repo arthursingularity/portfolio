@@ -2,34 +2,37 @@
 
 import { useEffect, useState } from "react";
 
-export default function Pama({ size = 80, className = "", isTyping: controlledIsTyping, onClick }) {
-    const [internalIsTyping, setInternalIsTyping] = useState(false);
-    const isControlled = controlledIsTyping !== undefined;
-    const isTyping = isControlled ? controlledIsTyping : internalIsTyping;
-    const [wavesActive, setWavesActive] = useState(false);
+export default function Pama({ size = 80, className = "", isTyping = false }) {
+    const [wavesCooldown, setWavesCooldown] = useState(false);
+    const [prevIsTyping, setPrevIsTyping] = useState(isTyping);
     const [isBlinking, setIsBlinking] = useState(false);
     const [eyeOffset, setEyeOffset] = useState({ x: 0, y: 0 });
 
+    if (prevIsTyping !== isTyping) {
+        setPrevIsTyping(isTyping);
+        if (!isTyping && prevIsTyping) {
+            setWavesCooldown(true);
+        }
+    }
+
+    const wavesActive = isTyping || wavesCooldown;
+    const effectiveBlinking = !isTyping && isBlinking;
+    const effectiveEyeOffset = isTyping ? { x: 0, y: 0 } : eyeOffset;
+
     // Mantém a animação das ondas ativa durante o recolhimento para evitar corte seco
     useEffect(() => {
-        if (isTyping) {
-            setWavesActive(true);
-            return;
-        }
+        if (isTyping || !wavesCooldown) return;
 
         const stopTimeout = setTimeout(() => {
-            setWavesActive(false);
+            setWavesCooldown(false);
         }, 550);
 
         return () => clearTimeout(stopTimeout);
-    }, [isTyping]);
+    }, [isTyping, wavesCooldown]);
 
     // Piscada orgânica (pausa automaticamente no modo typing)
     useEffect(() => {
-        if (isTyping) {
-            setIsBlinking(false);
-            return;
-        }
+        if (isTyping) return;
 
         let blinkTimeout;
         let closeTimeout;
@@ -70,10 +73,7 @@ export default function Pama({ size = 80, className = "", isTyping: controlledIs
 
     // Movimentação sutil do olhar (centraliza e pausa no modo typing)
     useEffect(() => {
-        if (isTyping) {
-            setEyeOffset({ x: 0, y: 0 });
-            return;
-        }
+        if (isTyping) return;
 
         let lookTimeout;
 
@@ -102,13 +102,6 @@ export default function Pama({ size = 80, className = "", isTyping: controlledIs
 
         return () => clearTimeout(lookTimeout);
     }, [isTyping]);
-
-    const handleClick = (e) => {
-        if (!isControlled) {
-            setInternalIsTyping((prev) => !prev);
-        }
-        onClick?.(e);
-    };
 
     return (
         <div>
@@ -174,13 +167,11 @@ export default function Pama({ size = 80, className = "", isTyping: controlledIs
         }
       `}</style>
 
-            <button
-                type="button"
-                onClick={handleClick}
+            <div
+                role="img"
                 aria-label={isTyping ? "Pama pensando" : "Avatar Pama"}
-                aria-pressed={isTyping}
                 style={{ width: size, height: size }}
-                className={`buttonHover relative block aspect-square cursor-pointer select-none focus:outline-none ${className}`}
+                className={`relative block aspect-square select-none ${className}`}
             >
                 {/* Corpo laranja + camadas onduladas */}
                 <div className="pointer-events-none absolute inset-0 drop-shadow-lg">
@@ -239,7 +230,7 @@ export default function Pama({ size = 80, className = "", isTyping: controlledIs
                 {/* Container dos olhos / pontos */}
                 <div
                     style={{
-                        transform: `translate(${eyeOffset.x}%, ${eyeOffset.y}%)`,
+                        transform: `translate(${effectiveEyeOffset.x}%, ${effectiveEyeOffset.y}%)`,
                     }}
                     className="absolute inset-0 z-10 transition-transform duration-500 ease-in-out"
                 >
@@ -259,7 +250,7 @@ export default function Pama({ size = 80, className = "", isTyping: controlledIs
                                     }
                                     : undefined
                             }
-                            className={`h-full w-full origin-center rounded-full bg-black transition-transform duration-100 ease-in-out ${!isTyping && isBlinking ? "scale-y-[0.12]" : "scale-y-100"
+                            className={`h-full w-full origin-center rounded-full bg-black transition-transform duration-100 ease-in-out ${effectiveBlinking ? "scale-y-[0.12]" : "scale-y-100"
                                 }`}
                         />
                     </div>
@@ -298,12 +289,12 @@ export default function Pama({ size = 80, className = "", isTyping: controlledIs
                                     }
                                     : undefined
                             }
-                            className={`h-full w-full origin-center rounded-full bg-black transition-transform duration-100 ease-in-out ${!isTyping && isBlinking ? "scale-y-[0.12]" : "scale-y-100"
+                            className={`h-full w-full origin-center rounded-full bg-black transition-transform duration-100 ease-in-out ${effectiveBlinking ? "scale-y-[0.12]" : "scale-y-100"
                                 }`}
                         />
                     </div>
                 </div>
-            </button>
+            </div>
         </div>
     );
 }

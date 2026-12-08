@@ -9,6 +9,10 @@ const MODELOS = [
 
 const BRAIN_PATH = path.join(process.cwd(), "src", "app", "pama", "Brain.txt");
 
+export const dynamic = "force-dynamic";
+
+const BRAIN_REDIS_KEY = "pama:brain";
+
 const RULES_SECTION_HEADER = "## 4. REGRAS APRENDIDAS NO TREINAMENTO MANUAL";
 const HISTORY_SECTION_HEADER = "## 5. HISTÓRICO DE CORREÇÕES INTERPRETADAS";
 const EMPTY_RULES_PLACEHOLDER =
@@ -81,7 +85,58 @@ Responda EXCLUSIVAMENTE em JSON válido com exatamente estas duas chaves:
   "regraAprendida": "Regra clara, direta e acionável em uma frase ou instrução objetiva para o Brain"
 }`;
 
+function getUpstashConfig() {
+  const url = process.env.UPSTASH_REDIS_REST_URL?.replace(/\/+$/, "");
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!url || !token) return null;
+  return { url, token };
+}
+
+async function upstashCommand(command) {
+  const config = getUpstashConfig();
+  if (!config) return null;
+
+  const res = await fetch(config.url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${config.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(command),
+    cache: "no-store",
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.error) {
+    throw new Error(data?.error || "Falha ao comunicar com o Upstash Redis.");
+  }
+
+  return data?.result ?? null;
+}
+
+async function readLocalBrainFallback() {
+  try {
+    return await fs.readFile(BRAIN_PATH, "utf-8");
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      return INITIAL_BRAIN_FALLBACK;
+    }
+    throw err;
+  }
+}
+
 async function readBrainContent() {
+  if (getUpstashConfig()) {
+    const stored = await upstashCommand(["GET", BRAIN_REDIS_KEY]);
+    if (typeof stored === "string" && stored.trim()) {
+      return stored;
+    }
+
+    const initialContent = await readLocalBrainFallback();
+    await upstashCommand(["SET", BRAIN_REDIS_KEY, initialContent]);
+    return initialContent;
+  }
+
   try {
     return await fs.readFile(BRAIN_PATH, "utf-8");
   } catch (err) {
@@ -92,6 +147,16 @@ async function readBrainContent() {
     }
     throw err;
   }
+}
+
+async function writeBrainContent(content) {
+  if (getUpstashConfig()) {
+    await upstashCommand(["SET", BRAIN_REDIS_KEY, content]);
+    return;
+  }
+
+  await fs.mkdir(path.dirname(BRAIN_PATH), { recursive: true });
+  await fs.writeFile(BRAIN_PATH, content, "utf-8");
 }
 
 function countLearnedRules(brainContent) {
@@ -587,8 +652,7 @@ export async function POST(request) {
       );
     }
 
-    await fs.mkdir(path.dirname(BRAIN_PATH), { recursive: true });
-    await fs.writeFile(BRAIN_PATH, nextContent, "utf-8");
+    await writeBrainContent(nextContent);
 
     return NextResponse.json({
       success: true,
@@ -656,8 +720,7 @@ export async function POST(request) {
       regraAprendida,
     });
 
-    await fs.mkdir(path.dirname(BRAIN_PATH), { recursive: true });
-    await fs.writeFile(BRAIN_PATH, updated, "utf-8");
+    await writeBrainContent(updated);
 
     return NextResponse.json({
       success: true,

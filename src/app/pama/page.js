@@ -72,6 +72,7 @@ export default function Page() {
 
     const [loading, setLoading] = useState(false);
     const [resposta, setResposta] = useState("");
+    const [revealedChars, setRevealedChars] = useState(0);
     const [resultado, setResultado] = useState(null);
     const [promptUsed, setPromptUsed] = useState("");
     const [erro, setErro] = useState("");
@@ -119,6 +120,29 @@ export default function Page() {
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
     }, [showBrain, brainSaving]);
+
+    useEffect(() => {
+        if (!resposta) {
+            setRevealedChars(0);
+            return;
+        }
+
+        setRevealedChars(0);
+        const total = resposta.length;
+        const step = Math.max(2, Math.ceil(total / 55));
+
+        const interval = setInterval(() => {
+            setRevealedChars((prev) => {
+                if (prev + step >= total) {
+                    clearInterval(interval);
+                    return total;
+                }
+                return prev + step;
+            });
+        }, 16);
+
+        return () => clearInterval(interval);
+    }, [resposta]);
 
     const handleBobinaChange = (campo, valor) => {
         if (campo === "descricaoBobina") {
@@ -842,178 +866,222 @@ export default function Page() {
                                     </div>
                                 )}
 
-                                {resposta && (
-                                    <div className="rounded-2xl border border-[#1f1f1f] bg-[#0a0a0a] p-3.5 flex flex-col gap-3 shadow-[0_0_0_1px_rgba(255,255,255,0.04)]">
-                                        {resultado?.itens?.length > 0 ? (
-                                            <div className="flex flex-col gap-4 text-[13px] leading-relaxed text-[#fafafa] font-mono">
-                                                {resultado.itens.map((item, idx) => {
-                                                    const diasAtualFmt = Number(item.diasAtual).toLocaleString("pt-BR", {
-                                                        minimumFractionDigits: 1,
-                                                        maximumFractionDigits: 1,
-                                                    });
-                                                    const diasPostFmt = Number(item.diasPosterior).toLocaleString("pt-BR", {
-                                                        minimumFractionDigits: 1,
-                                                        maximumFractionDigits: 1,
-                                                    });
-                                                    const demandaFmt = Math.round(Number(item.demanda)).toLocaleString("pt-BR");
-                                                    const prodFmt = Math.round(Number(item.qtdProduzir)).toLocaleString("pt-BR");
-                                                    const bobFmt = Number(item.bobinaAlocada).toLocaleString("pt-BR", {
-                                                        minimumFractionDigits: 2,
-                                                        maximumFractionDigits: 2,
-                                                    });
-                                                    const diasFmt = Number(item.diasFinal).toLocaleString("pt-BR", {
-                                                        minimumFractionDigits: 1,
-                                                        maximumFractionDigits: 1,
-                                                    });
+                                {resposta && (() => {
+                                    const isRevealing = revealedChars < resposta.length;
+                                    let charBudget = revealedChars;
 
-                                                    return (
-                                                        <div key={`${item.descricaoProduto}-${idx}`}>
-                                                            <div className="text-[#FF6600]">
-                                                                {item.descricaoProduto}:
+                                    const takeText = (str) => {
+                                        if (charBudget <= 0) return "";
+                                        const slice = str.slice(0, charBudget);
+                                        charBudget -= str.length;
+                                        return slice;
+                                    };
+
+                                    return (
+                                        <div className="rounded-2xl border border-[#1f1f1f] bg-[#0a0a0a] p-3.5 flex flex-col gap-3 shadow-[0_0_0_1px_rgba(255,255,255,0.04)]">
+                                            {resultado?.itens?.length > 0 ? (
+                                                <div className="flex flex-col gap-4 text-[13px] leading-relaxed text-[#fafafa] font-mono">
+                                                    {resultado.itens.map((item, idx) => {
+                                                        if (idx > 0) charBudget -= 2; // quebra de linha entre blocos
+
+                                                        const diasAtualFmt = Number(item.diasAtual).toLocaleString("pt-BR", {
+                                                            minimumFractionDigits: 1,
+                                                            maximumFractionDigits: 1,
+                                                        });
+                                                        const diasPostFmt = Number(item.diasPosterior).toLocaleString("pt-BR", {
+                                                            minimumFractionDigits: 1,
+                                                            maximumFractionDigits: 1,
+                                                        });
+                                                        const demandaFmt = Math.round(Number(item.demanda)).toLocaleString("pt-BR");
+                                                        const prodFmt = Math.round(Number(item.qtdProduzir)).toLocaleString("pt-BR");
+                                                        const bobFmt = Number(item.bobinaAlocada).toLocaleString("pt-BR", {
+                                                            minimumFractionDigits: 2,
+                                                            maximumFractionDigits: 2,
+                                                        });
+                                                        const diasFmt = Number(item.diasFinal).toLocaleString("pt-BR", {
+                                                            minimumFractionDigits: 1,
+                                                            maximumFractionDigits: 1,
+                                                        });
+
+                                                        const l1 = takeText(`${item.descricaoProduto}:`);
+                                                        charBudget -= 1;
+                                                        const l2 = takeText(`Classe: ${item.classe}`);
+                                                        charBudget -= 1;
+                                                        const l3 = takeText(`Dias Atual: ${diasAtualFmt}`);
+                                                        charBudget -= 1;
+                                                        const l4 = takeText(`Dias Posterior: ${diasPostFmt}`);
+                                                        charBudget -= 1;
+                                                        const l5 = takeText(`Demanda: ${demandaFmt}`);
+                                                        charBudget -= 1;
+                                                        const l6Label = takeText("Produção sugerida: ");
+                                                        const l6Val = takeText(prodFmt);
+                                                        charBudget -= 1;
+                                                        const l7 = takeText(`Bobina alocada: ${bobFmt} Kg`);
+                                                        charBudget -= 1;
+                                                        const l8Label = takeText("Dias final: ");
+                                                        const l8Val = takeText(diasFmt);
+
+                                                        if (!l1) return null;
+
+                                                        return (
+                                                            <div key={`${item.descricaoProduto}-${idx}`}>
+                                                                <div className="text-[#FF6600]">{l1}</div>
+                                                                {l2 && <div>{l2}</div>}
+                                                                {l3 && <div>{l3}</div>}
+                                                                {l4 && <div>{l4}</div>}
+                                                                {l5 && <div>{l5}</div>}
+                                                                {(l6Label || l6Val) && (
+                                                                    <div>
+                                                                        {l6Label}
+                                                                        {l6Val && (
+                                                                            <span className="text-[#FF6600]">{l6Val}</span>
+                                                                        )}
+                                                                    </div>
+                                                                )}
+                                                                {l7 && <div>{l7}</div>}
+                                                                {(l8Label || l8Val) && (
+                                                                    <div>
+                                                                        {l8Label}
+                                                                        {l8Val && (
+                                                                            <span className="text-[#FF6600]">{l8Val}</span>
+                                                                        )}
+                                                                    </div>
+                                                                )}
                                                             </div>
-                                                            <div>Classe: {item.classe}</div>
-                                                            <div>Dias Atual: {diasAtualFmt}</div>
-                                                            <div>Dias Posterior: {diasPostFmt}</div>
-                                                            <div>Demanda: {demandaFmt}</div>
-                                                            <div>
-                                                                Produção sugerida:{" "}
-                                                                <span className="text-[#FF6600]">{prodFmt}</span>
+                                                        );
+                                                    })}
+                                                </div>
+                                            ) : (
+                                                <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-[#fafafa] font-mono">
+                                                    {resposta.slice(0, revealedChars)}
+                                                </div>
+                                            )}
+
+                                            {!isRevealing && (
+                                                <>
+                                                    <div className="h-px bg-[#161616]" />
+
+                                                    {trainingResult ? (
+                                                        <div className="flex flex-col gap-2.5 text-[12px]">
+                                                            <div className="flex items-center gap-2 text-emerald-400 font-medium">
+                                                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                                                <span>
+                                                                    Regra #{trainingResult.ruleNumber} registrada no Brain.txt
+                                                                </span>
                                                             </div>
-                                                            <div>Bobina alocada: {bobFmt} Kg</div>
-                                                            <div>
-                                                                Dias final:{" "}
-                                                                <span className="text-[#FF6600]">{diasFmt}</span>
+
+                                                            <div className="rounded-lg border border-[#1f1f1f] bg-[#111111] p-2.5 flex flex-col gap-1.5">
+                                                                <div>
+                                                                    <span className="text-[11px] text-[#71717a] block">
+                                                                        Interpretação do erro
+                                                                    </span>
+                                                                    <span className="text-[12px] text-[#a1a1aa] leading-snug">
+                                                                        {trainingResult.interpretacao}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="h-px bg-[#1f1f1f]" />
+                                                                <div>
+                                                                    <span className="text-[11px] text-[#71717a] block">
+                                                                        Regra incorporada ao Brain
+                                                                    </span>
+                                                                    <span className="text-[12px] text-[#fafafa] leading-snug">
+                                                                        {trainingResult.regraAprendida}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+
+                                                            <button
+                                                                type="button"
+                                                                onClick={handleEqualizar}
+                                                                className="h-8 w-full rounded-md bg-[#FF6600] text-black buttonHover text-[12px] font-medium  cursor-pointer"
+                                                            >
+                                                                Testar equalização novamente
+                                                            </button>
+                                                        </div>
+                                                    ) : !showErrorInput ? (
+                                                        <div className="flex flex-col gap-2">
+                                                            <span className="text-[11px] text-neutral-300">
+                                                                A equalização está correta?
+                                                            </span>
+                                                            <div className="grid grid-cols-2 gap-2">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setShowErrorInput(true)}
+                                                                    disabled={confirmStatus !== "idle"}
+                                                                    className="h-8 rounded-md border border-[#1f1f1f] bg-transparent hover:bg-red-500 hover:text-black text-[12px] font-medium text-[#a1a1aa] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                                                >
+                                                                    Errou
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={handleAcertou}
+                                                                    disabled={confirmStatus !== "idle"}
+                                                                    className={`h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 ${confirmStatus === "success"
+                                                                        ? "bg-emerald-500/15 border border-emerald-500/40 text-emerald-400"
+                                                                        : "bg-[#FF6600] text-black buttonHover"
+                                                                        } ${confirmStatus !== "idle" ? "cursor-default" : "cursor-pointer"}`}
+                                                                >
+                                                                    {confirmStatus === "loading" && (
+                                                                        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-black/25 border-t-black" />
+                                                                    )}
+                                                                    {confirmStatus === "success" && "Confirmado"}
+                                                                    {confirmStatus === "idle" && "Acertou"}
+                                                                </button>
                                                             </div>
                                                         </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        ) : (
-                                            <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-[#fafafa] font-mono">
-                                                {resposta}
-                                            </div>
-                                        )}
+                                                    ) : (
+                                                        <form onSubmit={handleEnviarErro} className="flex flex-col gap-2.5">
+                                                            <label
+                                                                htmlFor="pama-error-reason"
+                                                                className="text-[12px] font-medium text-[#a1a1aa]"
+                                                            >
+                                                                Motivo do erro na equalização
+                                                            </label>
+                                                            <textarea
+                                                                id="pama-error-reason"
+                                                                rows={3}
+                                                                autoFocus
+                                                                value={errorReason}
+                                                                onChange={(e) => setErrorReason(e.target.value)}
+                                                                placeholder="Descreva por que a equalização está incorreta..."
+                                                                disabled={trainingLoading}
+                                                                className="w-full rounded-lg border border-[#1f1f1f] bg-[#111111] focus:border-[#2f2f2f] px-2.5 py-2 text-[13px] text-[#fafafa] placeholder:text-[#71717a] outline-none resize-none "
+                                                            />
+                                                            <div className="flex items-center gap-2">
+                                                                <button
+                                                                    type="submit"
+                                                                    disabled={!errorReason.trim() || trainingLoading}
+                                                                    className="flex-1 h-8 rounded-md bg-[#FF6600] text-black buttonHover text-[12px] font-medium  cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
+                                                                >
+                                                                    {trainingLoading ? (
+                                                                        <>
+                                                                            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-black/25 border-t-black" />
+                                                                            <span>Interpretando...</span>
+                                                                        </>
+                                                                    ) : (
+                                                                        "Enviar e treinar Brain"
+                                                                    )}
+                                                                </button>
 
-                                        <div className="h-px bg-[#161616]" />
-
-                                        {trainingResult ? (
-                                            <div className="flex flex-col gap-2.5 text-[12px]">
-                                                <div className="flex items-center gap-2 text-emerald-400 font-medium">
-                                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                                                    <span>
-                                                        Regra #{trainingResult.ruleNumber} registrada no Brain.txt
-                                                    </span>
-                                                </div>
-
-                                                <div className="rounded-lg border border-[#1f1f1f] bg-[#111111] p-2.5 flex flex-col gap-1.5">
-                                                    <div>
-                                                        <span className="text-[11px] text-[#71717a] block">
-                                                            Interpretação do erro
-                                                        </span>
-                                                        <span className="text-[12px] text-[#a1a1aa] leading-snug">
-                                                            {trainingResult.interpretacao}
-                                                        </span>
-                                                    </div>
-                                                    <div className="h-px bg-[#1f1f1f]" />
-                                                    <div>
-                                                        <span className="text-[11px] text-[#71717a] block">
-                                                            Regra incorporada ao Brain
-                                                        </span>
-                                                        <span className="text-[12px] text-[#fafafa] leading-snug">
-                                                            {trainingResult.regraAprendida}
-                                                        </span>
-                                                    </div>
-                                                </div>
-
-                                                <button
-                                                    type="button"
-                                                    onClick={handleEqualizar}
-                                                    className="h-8 w-full rounded-md bg-[#FF6600] text-black buttonHover text-[12px] font-medium  cursor-pointer"
-                                                >
-                                                    Testar equalização novamente
-                                                </button>
-                                            </div>
-                                        ) : !showErrorInput ? (
-                                            <div className="flex flex-col gap-2">
-                                                <span className="text-[11px] text-neutral-300">
-                                                    A equalização está correta?
-                                                </span>
-                                                <div className="grid grid-cols-2 gap-2">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setShowErrorInput(true)}
-                                                        disabled={confirmStatus !== "idle"}
-                                                        className="h-8 rounded-md border border-[#1f1f1f] bg-transparent hover:bg-red-500 hover:text-black text-[12px] font-medium text-[#a1a1aa] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                                                    >
-                                                        Errou
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={handleAcertou}
-                                                        disabled={confirmStatus !== "idle"}
-                                                        className={`h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 ${confirmStatus === "success"
-                                                            ? "bg-emerald-500/15 border border-emerald-500/40 text-emerald-400"
-                                                            : "bg-[#FF6600] text-black buttonHover"
-                                                            } ${confirmStatus !== "idle" ? "cursor-default" : "cursor-pointer"}`}
-                                                    >
-                                                        {confirmStatus === "loading" && (
-                                                            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-black/25 border-t-black" />
-                                                        )}
-                                                        {confirmStatus === "success" && "Confirmado"}
-                                                        {confirmStatus === "idle" && "Acertou"}
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        ) : (
-                                            <form onSubmit={handleEnviarErro} className="flex flex-col gap-2.5">
-                                                <label
-                                                    htmlFor="pama-error-reason"
-                                                    className="text-[12px] font-medium text-[#a1a1aa]"
-                                                >
-                                                    Motivo do erro na equalização
-                                                </label>
-                                                <textarea
-                                                    id="pama-error-reason"
-                                                    rows={3}
-                                                    autoFocus
-                                                    value={errorReason}
-                                                    onChange={(e) => setErrorReason(e.target.value)}
-                                                    placeholder="Descreva por que a equalização está incorreta..."
-                                                    disabled={trainingLoading}
-                                                    className="w-full rounded-lg border border-[#1f1f1f] bg-[#111111] focus:border-[#2f2f2f] px-2.5 py-2 text-[13px] text-[#fafafa] placeholder:text-[#71717a] outline-none resize-none "
-                                                />
-                                                <div className="flex items-center gap-2">
-                                                    <button
-                                                        type="submit"
-                                                        disabled={!errorReason.trim() || trainingLoading}
-                                                        className="flex-1 h-8 rounded-md bg-[#FF6600] text-black buttonHover text-[12px] font-medium  cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
-                                                    >
-                                                        {trainingLoading ? (
-                                                            <>
-                                                                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-black/25 border-t-black" />
-                                                                <span>Interpretando...</span>
-                                                            </>
-                                                        ) : (
-                                                            "Enviar e treinar Brain"
-                                                        )}
-                                                    </button>
-
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setShowErrorInput(false);
-                                                            setErrorReason("");
-                                                        }}
-                                                        disabled={trainingLoading}
-                                                        className="h-8 px-3 rounded-md border border-[#1f1f1f] bg-transparent hover:bg-[#111111] text-[12px] text-[#a1a1aa] hover:text-[#fafafa]  cursor-pointer disabled:opacity-40"
-                                                    >
-                                                        Cancelar
-                                                    </button>
-                                                </div>
-                                            </form>
-                                        )}
-                                    </div>
-                                )}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setShowErrorInput(false);
+                                                                        setErrorReason("");
+                                                                    }}
+                                                                    disabled={trainingLoading}
+                                                                    className="h-8 px-3 rounded-md border border-[#1f1f1f] bg-transparent hover:bg-[#111111] text-[12px] text-[#a1a1aa] hover:text-[#fafafa]  cursor-pointer disabled:opacity-40"
+                                                                >
+                                                                    Cancelar
+                                                                </button>
+                                                            </div>
+                                                        </form>
+                                                    )}
+                                                </>
+                                            )}
+                                        </div>
+                                    );
+                                })()}
                             </div>
                         </div>
                     </div>

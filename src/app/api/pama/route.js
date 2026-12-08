@@ -2,9 +2,14 @@ import { NextResponse } from "next/server";
 import fs from "fs/promises";
 import path from "path";
 
-const MODELOS = [
+const MODELOS_EQUALIZACAO = [
   "gemini-4-hydrogen",
-  "gemini-3.5-flash-lite"
+  "gemini-3.6-flash",
+];
+
+const MODELOS_TREINAMENTO = [
+  "gemini-4-hydrogen",
+  "gemini-3.6-flash",
 ];
 
 const BRAIN_PATH = path.join(process.cwd(), "src", "app", "pama", "Brain.txt");
@@ -18,16 +23,16 @@ const HISTORY_SECTION_HEADER = "## 5. HISTÓRICO DE CORREÇÕES INTERPRETADAS";
 const EMPTY_RULES_PLACEHOLDER =
   "(Nenhuma regra adicional registrada ainda. As regras numeradas adicionadas abaixo complementam e têm precedência sobre suposições anteriores.)";
 
-const INITIAL_BRAIN_FALLBACK = `# BRAIN - PAMA (LÓGICA MESTRE DE EQUALIZAÇÃO DE ESTOQUE E BOBINAS)
+const INITIAL_BRAIN_FALLBACK = `# BRAIN - P.A.M.A (LÓGICA MESTRE DE EQUALIZAÇÃO DE ESTOQUE E BOBINAS)
 ==================================================================
 
 ## 1. PAPEL E OBJETIVO
-Você é a PAMA, uma analista de produção industrial especializada em equalização de estoque e alocação de bobinas.
+Você é P.A.M.A, um super analista de suprimentos e produção industrial especializado em equalização de estoque e alocação de bobinas.
 Toda a lógica de cálculo, critérios de priorização, restrições e regras de negócio para equalização está centralizada neste arquivo (Brain).
 
 ## 2. DADOS DE ENTRADA E REGRAS NUCLEARES DE CÁLCULO
 - Entrada da bobina principal: Descrição da Bobina e Quantidade Disponível (Q, em Kg).
-- Entrada de cada produto do grupo: Descrição do Produto, Classe, Saldo em estoque, Consumo Diário, Dias Atual (Saldo / Consumo Diário), Consumo Bobina (Kg por unidade) e Demanda.
+- Entrada de cada produto do grupo: Descrição do Produto, Classe, Saldo em estoque, Saldo Posterior (saldo em outros setores), Consumo Diário, Dias Atual (Saldo / Consumo Diário), Dias Posterior (Saldo Posterior / Consumo Diário), Consumo Bobina (Kg por unidade) e Demanda.
 - Objetivo principal: equalizar os "Dias final" de todos os produtos elegíveis para que fiquem iguais (ou o mais próximo possível), usando até o limite da Quantidade Disponível (Q).
 - Fórmula exata de equalização (water-filling) para o conjunto de produtos elegíveis A:
   1. Calcule DiasAtual_i = Saldo_i / ConsumoDiario_i para cada produto.
@@ -48,6 +53,10 @@ Toda a lógica de cálculo, critérios de priorização, restrições e regras d
 - Retorne EXCLUSIVAMENTE o bloco abaixo repetido para cada produto, sem texto adicional antes ou depois:
 
 [Descrição do Produto]:
+Classe: [Classe]
+Dias Atual: [valor com 1 casa decimal]
+Dias Posterior: [valor com 1 casa decimal]
+Demanda: [valor inteiro com separador de milhar]
 Produção sugerida: [valor inteiro com separador de milhar]
 Bobina alocada: [valor com 2 casas decimais] Kg
 Dias final: [valor com 1 casa decimal]
@@ -59,33 +68,17 @@ ${HISTORY_SECTION_HEADER}
 `;
 
 const EQUALIZATION_JSON_CONTRACT = `
-IMPORTANTE SOBRE HIERARQUIA E FORMATO DE SAÍDA TÉCNICA DA API:
-1. HIERARQUIA SOBERANA: As regras da seção "## 4. REGRAS APRENDIDAS NO TREINAMENTO MANUAL" têm PRECEDÊNCIA ABSOLUTA sobre todas as regras e fórmulas da seção 2. Se uma regra aprendida determinar arredondamentos (mesmo que a soma da bobina varie ligeiramente de Q), priorização de um produto sobre outro ou critérios que não equalizem os "Dias final", OBEDEÇA RIGOROSAMENTE às regras aprendidas.
-2. Execute todos os cálculos passo a passo no campo "raciocinio" aplicando primeiro as regras da seção 4 e, no que não conflitar, as regras da seção 2.
-3. Retorne EXCLUSIVAMENTE um JSON válido com esta estrutura:
-{
-  "raciocinio": "Passo a passo matemático completo explicando o cálculo base e a aplicação explícita de cada regra aprendida da seção 4.",
-  "itens": [
-    {
-      "descricaoProduto": "Descrição exata do produto",
-      "producaoRecomendada": 0,
-      "bobinaAlocada": 0.00,
-      "diasFinal": 0.0
-    }
-  ]
-}`;
+REGRAS DE SAÍDA DA API:
+- O cálculo base (water-filling da seção 2) já foi pré-calculado com exatidão no prompt. Use-o como ponto de partida, a menos que uma regra da seção 4 exija mudar a prioridade ou refazer a alocação.
+- A seção 4 (REGRAS APRENDIDAS) tem precedência absoluta sobre a seção 2 (mesmo alterando soma de Q ou Dias final).
+- Retorne EXCLUSIVAMENTE JSON válido neste formato (use "calc" com no máximo 2 frases curtas mostrando o ajuste feito):
+{"calc":"Ajuste aplicado conforme seção 4","itens":[{"descricaoProduto":"Nome exato","producaoRecomendada":0,"bobinaAlocada":0.00}]}`;
 
-const TRAINING_SYSTEM_INSTRUCTION = `Você é o módulo de treinamento e curadoria do arquivo Brain da PAMA (especialista em equalização de estoque e bobinas).
-Sua tarefa é:
-1. Analisar o Brain atual, os dados de entrada da equalização, a resposta incorreta gerada pela PAMA e o motivo do erro informado pelo usuário.
-2. Interpretar tecnicamente por que a equalização falhou.
-3. Formular uma regra objetiva, clara e generalizável para ser gravada no Brain e evitar que esse erro volte a acontecer nas próximas consultas.
-
-Responda EXCLUSIVAMENTE em JSON válido com exatamente estas duas chaves:
-{
-  "interpretacao": "Explicação técnica curta e clara do motivo pelo qual a IA errou",
-  "regraAprendida": "Regra clara, direta e acionável em uma frase ou instrução objetiva para o Brain"
-}`;
+const TRAINING_SYSTEM_INSTRUCTION = `Curador do Brain da P.A.M.A. Extraia regras determinísticas prontas para virar código de ERP.
+- NUNCA cite valores numéricos específicos do teste em "regraAprendida"; extraia apenas a lógica/fórmula geral.
+- Compare com as regras da seção 4: se a nova regra corrigir, substituir ou refinar regras anteriores, informe os números delas em "regrasSubstituir" e escreva a regra consolidada em "regraAprendida". Caso contrário, retorne "regrasSubstituir": [].
+Retorne EXCLUSIVAMENTE JSON válido:
+{"interpretacao":"Resumo técnico em 1 frase curta","regraAprendida":"Regra geral e objetiva em 1 frase","regrasSubstituir":[]}`;
 
 function getUpstashConfig() {
   const url = process.env.UPSTASH_REDIS_REST_URL?.replace(/\/+$/, "");
@@ -166,6 +159,29 @@ function countLearnedRules(brainContent) {
   return matches ? matches.length : 0;
 }
 
+function getNextRuleNumber(brainContent) {
+  const matches = [...brainContent.matchAll(/^\[REGRA #(\d+)\]/gm)];
+  if (matches.length === 0) return 1;
+  const maxNum = Math.max(...matches.map((m) => Number(m[1]) || 0));
+  return maxNum + 1;
+}
+
+const FORMAT_SECTION_HEADER = "## 3. REGRAS OBRIGATÓRIAS DE RESPOSTA E FORMATAÇÃO";
+
+function stripBrainForModel(brainContent) {
+  let clean = brainContent.includes(HISTORY_SECTION_HEADER)
+    ? brainContent.split(HISTORY_SECTION_HEADER)[0]
+    : brainContent;
+
+  if (clean.includes(FORMAT_SECTION_HEADER) && clean.includes(RULES_SECTION_HEADER)) {
+    const beforeFormat = clean.split(FORMAT_SECTION_HEADER)[0].trimEnd();
+    const fromRules = clean.slice(clean.indexOf(RULES_SECTION_HEADER));
+    clean = `${beforeFormat}\n\n${fromRules}`;
+  }
+
+  return clean.trim();
+}
+
 function validateAndNormalizePayload(body) {
   const rawBobina = body?.bobina;
   const rawProdutos = body?.produtos;
@@ -238,30 +254,24 @@ function validateAndNormalizePayload(body) {
 
 function buildEqualizationPrompt({ bobina, produtos }) {
   const linhasProdutos = produtos
-    .map((p, idx) =>
-      [
-        `Produto ${idx + 1} (${p.descricaoProduto}):`,
-        `Descrição do Produto: ${p.descricaoProduto}`,
-        `Classe: ${p.classe}`,
-        `Saldo: ${p.saldo}`,
-        `Saldo Posterior: ${p.saldoPosterior}`,
-        `Consumo Diário: ${p.consumoDiario}`,
-        `Dias Atual: ${p.diasAtual.toFixed(2)}`,
-        `Dias Posterior: ${p.diasPosterior.toFixed(2)}`,
-        `Consumo Bobina (un): ${p.consumoBobina}`,
-        `Demanda: ${p.demanda}`,
-      ].join("\n")
+    .map(
+      (p, idx) =>
+        `${idx + 1}) ${p.descricaoProduto} | Classe:${p.classe} | Saldo:${p.saldo} | SaldoPost:${p.saldoPosterior} | ConsDiario:${p.consumoDiario} | DiasAtual:${p.diasAtual.toFixed(2)} | DiasPost:${p.diasPosterior.toFixed(2)} | ConsBobina:${p.consumoBobina} | Demanda:${p.demanda}`
     )
-    .join("\n\n");
+    .join("\n");
 
-  return [
-    "Equalize a bobina para o grupo abaixo:",
-    "",
-    `Bobina Principal: ${bobina.descricaoBobina}`,
-    `Quantidade Disponível: ${bobina.quantidade} Kg`,
-    "",
-    linhasProdutos,
-  ].join("\n");
+  return `Bobina: ${bobina.descricaoBobina} | Q: ${bobina.quantidade} Kg\nProdutos:\n${linhasProdutos}`;
+}
+
+function buildBaseCalcContext(baseEqualizacao) {
+  const linhas = baseEqualizacao.itens
+    .map(
+      (it) =>
+        `- ${it.descricaoProduto}: ProdBase=${it.qtdProduzir} | BobinaBase=${it.bobinaAlocada.toFixed(2)} Kg | DiasFinalBase=${it.diasFinal.toFixed(1)}`
+    )
+    .join("\n");
+
+  return `Cálculo Base Exato (Seção 2 - Water-filling):\n${linhas}`;
 }
 
 function solveWaterFillingEqualization({ bobina, produtos }) {
@@ -380,11 +390,12 @@ function reconcileAiEqualization(rawText, { bobina, produtos }, hasLearnedRules)
       let bobinaAlocada;
 
       if (hasLearnedRules && hasValidProd) {
-        // Com regras aprendidas, confia na quantidade definida pela IA
         qtdProduzir = Math.round(rawProd);
-        bobinaAlocada = hasValidBob
-          ? Math.round(rawBob * 100) / 100
-          : Math.round(qtdProduzir * prod.consumoBobina * 100) / 100;
+        const calcBob = Math.round(qtdProduzir * prod.consumoBobina * 100) / 100;
+        bobinaAlocada =
+          hasValidBob && Math.abs(rawBob - calcBob) <= 0.5
+            ? Math.round(rawBob * 100) / 100
+            : calcBob;
       } else {
         bobinaAlocada = hasValidBob
           ? Math.round(rawBob * 100) / 100
@@ -392,7 +403,7 @@ function reconcileAiEqualization(rawText, { bobina, produtos }, hasLearnedRules)
         const expectedProd = Math.round(bobinaAlocada / prod.consumoBobina);
         qtdProduzir =
           hasValidProd &&
-          Math.abs(rawProd - expectedProd) <= Math.max(5, expectedProd * 0.01)
+            Math.abs(rawProd - expectedProd) <= Math.max(5, expectedProd * 0.01)
             ? Math.round(rawProd)
             : expectedProd;
       }
@@ -417,7 +428,7 @@ function reconcileAiEqualization(rawText, { bobina, produtos }, hasLearnedRules)
 
     const totalBobinaAlocada = mapped.reduce((acc, it) => acc + it.bobinaAlocada, 0);
 
-    // Trava matemática estrita (water-filling e limite exato de Q) aplicada apenas quando NÃO há regras aprendidas
+    // Trava matemática estrita aplicada apenas quando NÃO há regras aprendidas
     if (!hasLearnedRules) {
       if (totalBobinaAlocada > bobina.quantidade + 0.05) {
         return solveWaterFillingEqualization({ bobina, produtos });
@@ -487,18 +498,24 @@ function formatEqualizationText(equalizacao) {
 
 async function callGemini({
   apiKey,
+  modelos = MODELOS_EQUALIZACAO,
   systemInstruction,
   userPrompt,
   temperature = 0.1,
   jsonOutput = false,
+  maxOutputTokens = 2048,
+  thinkingBudget,
 }) {
   let ultimoErro = "Erro ao consultar a API do Gemini.";
   let ultimoStatus = 502;
 
-  for (const modelo of MODELOS) {
-    const generationConfig = { temperature };
+  for (const modelo of modelos) {
+    const generationConfig = { temperature, maxOutputTokens };
     if (jsonOutput) {
       generationConfig.responseMimeType = "application/json";
+    }
+    if (typeof thinkingBudget === "number") {
+      generationConfig.thinkingConfig = { thinkingBudget };
     }
 
     const res = await fetch(
@@ -522,11 +539,22 @@ async function callGemini({
     const data = await res.json().catch(() => ({}));
 
     if (res.ok) {
+      const candidate = data?.candidates?.[0];
       const text =
-        data?.candidates?.[0]?.content?.parts
-          ?.map((part) => part.text)
-          .join("\n") || "";
-      return { ok: true, text };
+        candidate?.content?.parts
+          ?.filter((part) => !part.thought && typeof part.text === "string")
+          .map((part) => part.text)
+          .join("\n")
+          .trim() || "";
+
+      if (text) {
+        return { ok: true, text };
+      }
+
+      const finishReason = candidate?.finishReason || "EMPTY_RESPONSE";
+      ultimoErro = `Resposta vazia do modelo ${modelo} (${finishReason}).`;
+      ultimoStatus = 502;
+      continue;
     }
 
     ultimoErro = data?.error?.message || ultimoErro;
@@ -540,44 +568,73 @@ async function callGemini({
   return { ok: false, error: ultimoErro, status: ultimoStatus };
 }
 
-function parseTrainingJson(rawText, fallbackFeedback) {
+function parseTrainingJson(rawText) {
   const cleaned = stripJsonFences(rawText);
+  if (!cleaned) return null;
 
   try {
     const parsed = JSON.parse(cleaned);
     const interpretacao = String(parsed?.interpretacao || "").trim();
     const regraAprendida = String(parsed?.regraAprendida || "").trim();
+    const regrasSubstituir = Array.isArray(parsed?.regrasSubstituir)
+      ? [
+          ...new Set(
+            parsed.regrasSubstituir
+              .map((n) => Number(n))
+              .filter((n) => Number.isInteger(n) && n > 0)
+          ),
+        ]
+      : [];
+
     if (interpretacao && regraAprendida) {
-      return { interpretacao, regraAprendida };
+      return { interpretacao, regraAprendida, regrasSubstituir };
     }
   } catch {
-    // Fallback para resposta não-JSON
+    return null;
   }
 
-  const singleLine = cleaned.replace(/\s+/g, " ").trim();
-  return {
-    interpretacao: singleLine || `Correção manual registrada: ${fallbackFeedback}`,
-    regraAprendida: fallbackFeedback.trim(),
-  };
+  return null;
+}
+
+function removeSupersededRulesFromSection(sectionText, supersededSet) {
+  if (!supersededSet || supersededSet.size === 0) return sectionText;
+
+  return sectionText
+    .split("\n")
+    .filter((line) => {
+      const match = line.match(/^\[REGRA #(\d+)\]/);
+      if (!match) return true;
+      const ruleId = Number(match[1]);
+      return !supersededSet.has(ruleId);
+    })
+    .join("\n");
 }
 
 function buildUpdatedBrainContent(
   brainContent,
-  { userFeedback, interpretacao, regraAprendida }
+  { userFeedback, interpretacao, regraAprendida, regrasSubstituir = [] }
 ) {
   let updated = brainContent.replace(EMPTY_RULES_PLACEHOLDER, "").trimEnd();
-  const nextNumber = countLearnedRules(updated) + 1;
+  const nextNumber = getNextRuleNumber(updated);
   const timestamp = new Date().toLocaleString("pt-BR", {
     timeZone: "America/Sao_Paulo",
   });
+
+  const validSuperseded = regrasSubstituir.filter((n) => n !== nextNumber);
+  const supersededSet = new Set(validSuperseded);
 
   const cleanRule = regraAprendida.replace(/\r?\n+/g, " ").trim();
   const cleanInterp = interpretacao.replace(/\r?\n+/g, " ").trim();
   const cleanFeedback = userFeedback.replace(/\r?\n+/g, " ").trim();
 
   const ruleLine = `[REGRA #${nextNumber}] ${cleanRule}`;
+  const replacedTag =
+    validSuperseded.length > 0
+      ? ` (substitui ${validSuperseded.map((n) => `REGRA #${n}`).join(", ")})`
+      : "";
+
   const historyEntry = [
-    `[${timestamp}] REGRA #${nextNumber}`,
+    `[${timestamp}] REGRA #${nextNumber}${replacedTag}`,
     `- Motivo informado pelo usuário: ${cleanFeedback}`,
     `- Interpretação da IA: ${cleanInterp}`,
     `- Regra registrada: ${cleanRule}`,
@@ -585,10 +642,14 @@ function buildUpdatedBrainContent(
 
   if (updated.includes(HISTORY_SECTION_HEADER)) {
     const [beforeHistory, afterHistory = ""] = updated.split(HISTORY_SECTION_HEADER);
-    const normalizedBefore = beforeHistory.trimEnd();
+    const cleanedBefore = removeSupersededRulesFromSection(
+      beforeHistory,
+      supersededSet
+    ).trimEnd();
     const normalizedAfter = afterHistory.trim();
+
     updated = [
-      normalizedBefore,
+      cleanedBefore,
       ruleLine,
       "",
       HISTORY_SECTION_HEADER,
@@ -597,8 +658,13 @@ function buildUpdatedBrainContent(
       "",
     ].join("\n");
   } else {
-    updated = [
+    const cleanedBody = removeSupersededRulesFromSection(
       updated,
+      supersededSet
+    ).trimEnd();
+
+    updated = [
+      cleanedBody,
       "",
       RULES_SECTION_HEADER,
       ruleLine,
@@ -700,25 +766,28 @@ export async function POST(request) {
     }
 
     const trainingPrompt = [
-      "=== BRAIN ATUAL ===",
-      brainContent,
+      "=== BRAIN ATIVO ===",
+      stripBrainForModel(brainContent),
       "",
-      "=== DADOS ENVIADOS PARA EQUALIZAÇÃO ===",
+      "=== ENTRADA ===",
       promptUsed,
       "",
-      "=== RESPOSTA GERADA PELA PAMA (MARCADA COMO INCORRETA) ===",
+      "=== SAÍDA INCORRETA ===",
       aiResponse || "(Sem resposta)",
       "",
-      "=== MOTIVO DO ERRO INFORMADO PELO USUÁRIO ===",
+      "=== CORREÇÃO DO USUÁRIO ===",
       userFeedback,
     ].join("\n");
 
     const result = await callGemini({
       apiKey,
+      modelos: MODELOS_TREINAMENTO,
       systemInstruction: TRAINING_SYSTEM_INSTRUCTION,
       userPrompt: trainingPrompt,
       temperature: 0.15,
       jsonOutput: true,
+      maxOutputTokens: 2048,
+      thinkingBudget: 512,
     });
 
     if (!result.ok) {
@@ -728,15 +797,22 @@ export async function POST(request) {
       );
     }
 
-    const { interpretacao, regraAprendida } = parseTrainingJson(
-      result.text,
-      userFeedback
-    );
+    const parsedTraining = parseTrainingJson(result.text);
+    if (!parsedTraining) {
+      return NextResponse.json(
+        { error: "A IA não retornou a regra no formato esperado. Tente enviar novamente." },
+        { status: 502 }
+      );
+    }
 
-    const { updated, ruleNumber } = buildUpdatedBrainContent(brainContent, {
+    const { interpretacao, regraAprendida, regrasSubstituir } = parsedTraining;
+
+    const latestBrainContent = await readBrainContent();
+    const { updated, ruleNumber } = buildUpdatedBrainContent(latestBrainContent, {
       userFeedback,
       interpretacao,
       regraAprendida,
+      regrasSubstituir,
     });
 
     await writeBrainContent(updated);
@@ -745,6 +821,7 @@ export async function POST(request) {
       success: true,
       interpretacao,
       regraAprendida,
+      regrasSubstituir,
       ruleNumber,
       rulesCount: countLearnedRules(updated),
       brainContent: updated,
@@ -758,24 +835,36 @@ export async function POST(request) {
 
   const prompt = buildEqualizationPrompt(validated);
   const rulesCount = countLearnedRules(brainContent);
+  const baseEqualizacao = solveWaterFillingEqualization(validated);
+  let equalizacao;
 
-  const result = await callGemini({
-    apiKey,
-    systemInstruction: `${brainContent}\n${EQUALIZATION_JSON_CONTRACT}`,
-    userPrompt: prompt,
-    temperature: 0.1,
-    jsonOutput: true,
-  });
+  if (rulesCount === 0) {
+    equalizacao = baseEqualizacao;
+  } else {
+    const aiPrompt = `${prompt}\n\n${buildBaseCalcContext(baseEqualizacao)}`;
 
-  if (!result.ok) {
-    return NextResponse.json({ error: result.error }, { status: result.status });
+    const result = await callGemini({
+      apiKey,
+      modelos: MODELOS_EQUALIZACAO,
+      systemInstruction: `${stripBrainForModel(brainContent)}\n${EQUALIZATION_JSON_CONTRACT}`,
+      userPrompt: aiPrompt,
+      temperature: 0.1,
+      jsonOutput: true,
+      maxOutputTokens: 2048,
+      thinkingBudget: 512,
+    });
+
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
+    }
+
+    equalizacao = reconcileAiEqualization(
+      result.text,
+      validated,
+      true
+    );
   }
 
-  const equalizacao = reconcileAiEqualization(
-    result.text,
-    validated,
-    rulesCount > 0
-  );
   const text = formatEqualizationText(equalizacao);
 
   return NextResponse.json({

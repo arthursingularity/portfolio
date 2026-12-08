@@ -366,8 +366,6 @@ export default function Page() {
 
             setTrainingResult({
                 ruleNumber: data.ruleNumber,
-                interpretacao: data.interpretacao,
-                regraAprendida: data.regraAprendida,
             });
             if (typeof data.rulesCount === "number") setRulesCount(data.rulesCount);
             if (typeof data.brainContent === "string") {
@@ -375,7 +373,6 @@ export default function Page() {
                 setBrainDraft(data.brainContent);
             }
 
-            setBrainDraft(data.brainContent);
             setShowErrorInput(false);
             setErrorReason("");
         } catch (err) {
@@ -966,34 +963,14 @@ export default function Page() {
                                                             <div className="flex items-center gap-2 text-emerald-400 font-medium">
                                                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                                                                 <span>
-                                                                    Regra #{trainingResult.ruleNumber} registrada no Brain.txt
+                                                                    Correção registrada no Brain.txt (Regra #{trainingResult.ruleNumber})
                                                                 </span>
-                                                            </div>
-
-                                                            <div className="rounded-lg border border-[#1f1f1f] bg-[#111111] p-2.5 flex flex-col gap-1.5">
-                                                                <div>
-                                                                    <span className="text-[11px] text-[#71717a] block">
-                                                                        Interpretação do erro
-                                                                    </span>
-                                                                    <span className="text-[12px] text-[#a1a1aa] leading-snug">
-                                                                        {trainingResult.interpretacao}
-                                                                    </span>
-                                                                </div>
-                                                                <div className="h-px bg-[#1f1f1f]" />
-                                                                <div>
-                                                                    <span className="text-[11px] text-[#71717a] block">
-                                                                        Regra incorporada ao Brain
-                                                                    </span>
-                                                                    <span className="text-[12px] text-[#fafafa] leading-snug">
-                                                                        {trainingResult.regraAprendida}
-                                                                    </span>
-                                                                </div>
                                                             </div>
 
                                                             <button
                                                                 type="button"
                                                                 onClick={handleEqualizar}
-                                                                className="h-8 w-full rounded-md bg-[#FF6600] text-black buttonHover text-[12px] font-medium  cursor-pointer"
+                                                                className="h-8 w-full rounded-md bg-[#FF6600] text-black buttonHover text-[12px] font-medium cursor-pointer"
                                                             >
                                                                 Testar equalização novamente
                                                             </button>
@@ -1045,7 +1022,7 @@ export default function Page() {
                                                                 onChange={(e) => setErrorReason(e.target.value)}
                                                                 placeholder="Descreva por que a equalização está incorreta..."
                                                                 disabled={trainingLoading}
-                                                                className="w-full rounded-lg border border-[#1f1f1f] bg-[#111111] focus:border-[#2f2f2f] px-2.5 py-2 text-[13px] text-[#fafafa] placeholder:text-[#71717a] outline-none resize-none "
+                                                                className="w-full h-[180px] rounded-lg border border-[#1f1f1f] bg-[#111111] focus:border-[#2f2f2f] px-2.5 py-2 text-[13px] text-[#fafafa] placeholder:text-[#71717a] outline-none resize-none "
                                                             />
                                                             <div className="flex items-center gap-2">
                                                                 <button

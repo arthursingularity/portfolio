@@ -1,10 +1,19 @@
 "use client";
 
 import React from "react";
-import { Icon } from "@iconify/react";
 import { isGeneratedObjectCode } from "@/domain/warehouse/addressCodes";
+import {
+  ChevronIcon,
+  CubeIcon,
+  EyeIcon,
+  FolderIcon,
+  MainComponentIcon,
+  PencilIcon,
+} from "./OutlinerIcons";
 
-export function OutlinerItemRow({
+const ROW_CONTAIN_STYLE = { contain: "layout style paint" };
+
+export const OutlinerItemRow = React.memo(function OutlinerItemRow({
   item,
   depth = 0,
   isSelected,
@@ -29,6 +38,7 @@ export function OutlinerItemRow({
     <div
       data-tree-item-id={item.id}
       onClick={(e) => onClickItem(e, item.id)}
+      style={ROW_CONTAIN_STYLE}
       className={`h-[26px] group flex items-center justify-between ${padClass} pr-2.5 cursor-pointer border-l-2 select-none ${
         isSelected
           ? "bg-[#284968] text-white border-blue-400"
@@ -37,7 +47,7 @@ export function OutlinerItemRow({
     >
       <div className="flex items-center gap-1.5 min-w-0 flex-1 pl-0.5">
         <span className="w-3" />
-        <Icon icon="at-icons:cube" className="text-[14px] text-neutral-400" />
+        <CubeIcon className="text-neutral-400 shrink-0" />
         {isEditing && !isCodeLocked ? (
           <input
             type="text"
@@ -113,11 +123,9 @@ export function OutlinerItemRow({
                 : "Definir como piso principal"
             }
           >
-            <Icon
-              icon={
-                isMainFloor ? "reicon:main-component-filled" : "reicon:main-component"
-              }
-              className={`text-[14px] ${isMainFloor ? "text-primary-300" : ""}`}
+            <MainComponentIcon
+              filled={isMainFloor}
+              className={isMainFloor ? "text-primary-300" : ""}
             />
           </button>
         )}
@@ -132,7 +140,7 @@ export function OutlinerItemRow({
             className="p-1 rounded hover:bg-white/20 text-white/50 hover:text-white cursor-pointer"
             title="Renomear modelo"
           >
-            <Icon icon="lucide:pencil" className="text-[11px]" />
+            <PencilIcon />
           </button>
         )}
 
@@ -151,17 +159,14 @@ export function OutlinerItemRow({
           }`}
           title={isHidden ? "Exibir modelo no 3D" : "Ocultar modelo no 3D"}
         >
-          <Icon
-            icon={isHidden ? "carbon:view-off" : "carbon:view"}
-            className="text-[15px]"
-          />
+          <EyeIcon hidden={isHidden} />
         </button>
       </div>
     </div>
   );
-}
+});
 
-export function OutlinerCompartmentRow({
+export const OutlinerCompartmentRow = React.memo(function OutlinerCompartmentRow({
   item,
   comp,
   cIdx,
@@ -188,6 +193,7 @@ export function OutlinerCompartmentRow({
     <div
       data-tree-item-id={cIdx === 0 ? item.id : undefined}
       onClick={(e) => onClickItem(e, item.id)}
+      style={ROW_CONTAIN_STYLE}
       className={`h-[26px] group flex items-center justify-between ${padClass} pr-2.5 cursor-pointer border-l-2 select-none ${
         isSelected
           ? "bg-[#284968] text-white border-blue-400"
@@ -196,7 +202,7 @@ export function OutlinerCompartmentRow({
     >
       <div className="flex items-center gap-1.5 min-w-0 flex-1 pl-0.5">
         <span className="w-3" />
-        <Icon icon="at-icons:cube" className="text-[14px] text-neutral-400" />
+        <CubeIcon className="text-neutral-400 shrink-0" />
         {isEditing ? (
           <input
             type="text"
@@ -249,7 +255,7 @@ export function OutlinerCompartmentRow({
           className="p-1 rounded hover:bg-white/20 text-white/50 hover:text-white cursor-pointer"
           title="Renomear vaga"
         >
-          <Icon icon="lucide:pencil" className="text-[11px]" />
+          <PencilIcon />
         </button>
 
         <button
@@ -267,17 +273,14 @@ export function OutlinerCompartmentRow({
           }`}
           title={isHidden ? "Exibir modelo no 3D" : "Ocultar modelo no 3D"}
         >
-          <Icon
-            icon={isHidden ? "carbon:view-off" : "carbon:view"}
-            className="text-[15px]"
-          />
+          <EyeIcon hidden={isHidden} />
         </button>
       </div>
     </div>
   );
-}
+});
 
-export function OutlinerFolderRow({
+export const OutlinerFolderRow = React.memo(function OutlinerFolderRow({
   node,
   depth,
   isExpanded,
@@ -299,6 +302,7 @@ export function OutlinerFolderRow({
   return (
     <div
       onClick={(e) => onClickFolder(e, node)}
+      style={ROW_CONTAIN_STYLE}
       className={`h-[26px] group flex items-center justify-between ${folderPadClass} pr-2.5 cursor-pointer border-l-2 select-none ${
         isAllSelected
           ? "bg-[#284968] text-white border-blue-400"
@@ -317,18 +321,10 @@ export function OutlinerFolderRow({
           className="pl-3.5 text-white/50 hover:text-white cursor-pointer"
           title={isExpanded ? "Recolher pasta" : "Expandir pasta"}
         >
-          <Icon
-            icon={isExpanded ? "akar-icons:chevron-down" : "akar-icons:chevron-right"}
-            className="text-[13px]"
-          />
+          <ChevronIcon open={isExpanded} className="text-white/70" />
         </button>
 
-        <Icon
-          icon={
-            isExpanded ? "ant-design:folder-open-filled" : "ant-design:folder-filled"
-          }
-          className="text-blue-400 text-[17px] shrink-0"
-        />
+        <FolderIcon open={isExpanded} className="text-blue-400 shrink-0" />
 
         {isEditing ? (
           <input
@@ -380,7 +376,7 @@ export function OutlinerFolderRow({
           className="p-1 rounded hover:bg-white/20 text-white/40 hover:text-white cursor-pointer"
           title="Renomear pasta"
         >
-          <Icon icon="lucide:pencil" className="text-[11px]" />
+          <PencilIcon />
         </button>
 
         <button
@@ -398,12 +394,9 @@ export function OutlinerFolderRow({
               : "Ocultar todos os itens da pasta"
           }
         >
-          <Icon
-            icon={allHidden ? "carbon:view-off" : "carbon:view"}
-            className="text-[15px]"
-          />
+          <EyeIcon hidden={allHidden} />
         </button>
       </div>
     </div>
   );
-}
+});

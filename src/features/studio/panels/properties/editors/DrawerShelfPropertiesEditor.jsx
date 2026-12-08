@@ -2,6 +2,13 @@
 
 import React, { useMemo, useState } from "react";
 import { getDrawerLayoutMode } from "@/domain/warehouse/drawerShelfConfig";
+import {
+  createColumnClusterUnitKeyGetter,
+  getHorizontalAlignmentUnits,
+  getItemsInSameGroupOrParent,
+} from "@/three/transformMath";
+import HorizontalAlignButton from "../shared/HorizontalAlignButton";
+import SeparateGroupButton from "../shared/SeparateGroupButton";
 
 const DRAWER_QUICK_COLORS = [
   { label: "Preto", hex: "#26272B" },
@@ -45,13 +52,37 @@ const VAGA_OPTIONS = [
  */
 export default function DrawerShelfPropertiesEditor({
   item,
+  selectedItems = [],
   items,
   onUpdateProps,
+  onUpdateTransform,
+  onUpdateTransforms,
   onMultiplyColumns,
+  onSeparateMisgrouped,
+  targetRegistryRef,
 }) {
   const tierNumber = Number(item.props?.tierIndex ?? 0) + 1;
   const activeMode = getDrawerLayoutMode(item.props);
   const currentColor = item.props?.color || "#26272B";
+
+  const shelfDrawers = useMemo(
+    () => getItemsInSameGroupOrParent(items, item, "drawer_g"),
+    [items, item]
+  );
+
+  const columnKeyGetter = useMemo(
+    () => createColumnClusterUnitKeyGetter(shelfDrawers, 0.15),
+    [shelfDrawers]
+  );
+
+  const shelfColumnCount = useMemo(
+    () => getHorizontalAlignmentUnits(shelfDrawers, columnKeyGetter).length,
+    [shelfDrawers, columnKeyGetter]
+  );
+
+  const isMultiColumnShelf = shelfColumnCount >= 2;
+  const alignTargetItems = isMultiColumnShelf ? shelfDrawers : selectedItems;
+  const alignUnitKey = isMultiColumnShelf ? columnKeyGetter : undefined;
 
   const currentDrawerColumns = useMemo(() => {
     const parentId = item.parentFolderId || item.props?.parentFolderId;
@@ -142,6 +173,20 @@ export default function DrawerShelfPropertiesEditor({
             Alterar
           </button>
         </div>
+        <HorizontalAlignButton
+          targetItems={alignTargetItems}
+          primaryItem={item}
+          getUnitKey={alignUnitKey}
+          targetRegistryRef={targetRegistryRef}
+          onUpdateTransform={onUpdateTransform}
+          onUpdateTransforms={onUpdateTransforms}
+          disabledTitle="Necessário 2 ou mais colunas ou prateleiras selecionadas para alinhar"
+        />
+        <SeparateGroupButton
+          items={items}
+          item={item}
+          onSeparateMisgrouped={onSeparateMisgrouped}
+        />
       </div>
 
       <div className="flex flex-col gap-1.5">

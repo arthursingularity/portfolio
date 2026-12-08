@@ -5,6 +5,8 @@ import * as THREE from "three";
 import { Icon } from "@iconify/react";
 import { isItemMovementLocked } from "@/domain/warehouse/modelCapabilities";
 import {
+  computeHorizontalAlignmentUpdates,
+  getHorizontalAlignmentUnits,
   getModelLocalCenter,
   getSelectionWorldCenter,
 } from "@/three/transformMath";
@@ -63,6 +65,16 @@ export default function TransformControlPopup({
 
   const primaryItem = selectedItem || activeItems[0] || null;
   const isMulti = activeItems.length > 1 || effectiveGroupItems.length > 1;
+
+  const alignmentTargets = useMemo(
+    () => (effectiveGroupItems.length > 0 ? effectiveGroupItems : activeItems),
+    [effectiveGroupItems, activeItems]
+  );
+
+  const alignmentUnitCount = useMemo(
+    () => getHorizontalAlignmentUnits(alignmentTargets).length,
+    [alignmentTargets]
+  );
 
   const [draft, setDraft] = useState({ field: null, value: "" });
 
@@ -175,6 +187,23 @@ export default function TransformControlPopup({
     const targetRad = (targetDeg * Math.PI) / 180;
     const curRad = primaryItem.rotation ? primaryItem.rotation[0] : 0;
     performRotation("vertical", ((targetRad - curRad) * 180) / Math.PI);
+  };
+
+  const canAlignHorizontally = !isMovementLocked && alignmentUnitCount >= 2;
+
+  const handleAlignHorizontally = () => {
+    if (!canAlignHorizontally) return;
+    const updates = computeHorizontalAlignmentUpdates({
+      items: alignmentTargets,
+      primaryItem,
+      targetRegistry: targetRegistryRef?.current,
+    });
+    if (updates.length === 0) return;
+    if (onUpdateTransforms) {
+      onUpdateTransforms(updates);
+    } else if (updates.length === 1 && onUpdateTransform) {
+      onUpdateTransform(updates[0].id, { position: updates[0].position });
+    }
   };
 
   // Preserved reference helper for ground snapping if needed in future UI actions
@@ -393,6 +422,30 @@ export default function TransformControlPopup({
           </div>
         </div>
       </div>
+
+      <div className="h-[1px] w-auto bg-neutral-700/70" />
+
+      <button
+        type="button"
+        disabled={!canAlignHorizontally}
+        onClick={handleAlignHorizontally}
+        title={
+          canAlignHorizontally
+            ? "Alinhar objetos selecionados lado a lado horizontalmente"
+            : "Selecione 2 ou mais objetos para alinhar horizontalmente"
+        }
+        className={`w-full py-1.5 px-2 rounded border border-white/[0.08] text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
+          canAlignHorizontally
+            ? "bg-neutral-700/70 text-white buttonHover cursor-pointer"
+            : "bg-neutral-800/50 text-neutral-500 opacity-50 cursor-not-allowed"
+        }`}
+      >
+        <Icon
+          icon="lucide:align-horizontal-distribute-center"
+          className="text-[13px] shrink-0"
+        />
+        <span>Alinhar horizontalmente</span>
+      </button>
     </div>
   );
 }

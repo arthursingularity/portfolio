@@ -7,6 +7,7 @@ import InstancedSceneBatcher from "./InstancedSceneBatcher";
 import SceneObjectNode from "./SceneObjectNode";
 import BlenderViewportGrid from "./environment/BlenderViewportGrid";
 import GroupBoundingBox from "./gizmos/GroupBoundingBox";
+import SelectionHighlightBatcher from "./gizmos/SelectionHighlightBatcher";
 import SelectionTransformGizmo from "./gizmos/SelectionTransformGizmo";
 import { useMarqueeSelection } from "./hooks/useMarqueeSelection";
 import InfiniteAxisGuide from "./modals/InfiniteAxisGuide";
@@ -554,8 +555,6 @@ export default function ViewportCanvas({
             <SceneObjectNode
               key={item.id}
               item={item}
-              isSelected={selectedIdsSet.has(item.id)}
-              isHovered={item.id === effectiveHoveredId}
               onPointerOverItem={handleItemPointerOver}
               onPointerOutItem={handleItemPointerOut}
               onSelect={handleItemSelect}
@@ -581,6 +580,17 @@ export default function ViewportCanvas({
             />
           ))}
         </group>
+
+        <SelectionHighlightBatcher
+          items={items}
+          selectedIdsSet={selectedIdsSet}
+          hoveredId={effectiveHoveredId}
+          targetRegistryRef={targetRegistryRef}
+          isTransformingRef={isTransformingRef}
+          isTransforming={isCurrentlyTransforming}
+          isModalGrab={isModalGrab}
+          color="#38bdf8"
+        />
 
         <SelectionTransformGizmo
           selectedItems={activeSelectedItems}

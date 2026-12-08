@@ -58,7 +58,7 @@ export function sanitizeLoadedItems(list) {
       : item;
   });
 
-  return sanitizeBoxGroups(normalized);
+  return sanitizeMultipliedGroups(normalized);
 }
 
 /**
@@ -425,88 +425,542 @@ export function cloneItemsWithFreshGroups(
   return { newItems, newIds };
 }
 
-/**
- * Separa clusters desconectados de caixas plásticas para isolar multiplicações.
- */
-export function sanitizeBoxGroups(itemList) {
-  if (!Array.isArray(itemList) || itemList.length === 0) return itemList;
+const _opEuler = new THREE.Euler();
+const _opLocalX = new THREE.Vector3();
+const _opLocalZ = new THREE.Vector3();
+const _opOtherX = new THREE.Vector3();
+const _opOtherZ = new THREE.Vector3();
 
-  const boxes = itemList.filter((it) => it.type === "box");
-  if (boxes.length <= 1) return itemList;
+function getLocalHorizontalAxes(rot = [0, 0, 0]) {
+  _opEuler.set(rot?.[0] || 0, rot?.[1] || 0, rot?.[2] || 0, "XYZ");
+  _opLocalX.set(1, 0, 0).applyEuler(_opEuler);
+  _opLocalZ.set(0, 0, 1).applyEuler(_opEuler);
+  const lxLen = Math.hypot(_opLocalX.x, _opLocalX.z) || 1;
+  const lzLen = Math.hypot(_opLocalZ.x, _opLocalZ.z) || 1;
+  return {
+    axX: _opLocalX.x / lxLen,
+    axZ: _opLocalX.z / lxLen,
+    azX: _opLocalZ.x / lzLen,
+    azZ: _opLocalZ.z / lzLen,
+  };
+}
 
-  const groupMap = {};
-  boxes.forEach((b) => {
-    const gid = b.groupId || b.props?.groupId;
+function areSameHorizontalOrientation(rotA, rotB) {
+  _opEuler.set(rotA?.[0] || 0, rotA?.[1] || 0, rotA?.[2] || 0, "XYZ");
+  _opLocalX.set(1, 0, 0).applyEuler(_opEuler);
+  _opLocalZ.set(0, 0, 1).applyEuler(_opEuler);
+
+  _opEuler.set(rotB?.[0] || 0, rotB?.[1] || 0, rotB?.[2] || 0, "XYZ");
+  _opOtherX.set(1, 0, 0).applyEuler(_opEuler);
+  _opOtherZ.set(0, 0, 1).applyEuler(_opEuler);
+
+  return _opLocalX.dot(_opOtherX) > 0.98 && _opLocalZ.dot(_opOtherZ) > 0.98;
+}
+
+function areSameHorizontalRow(aPos, aRot, bPos, bRot, maxStepX, maxOffsetZ = 0.25) {
+  if (!areSameHorizontalOrientation(aRot, bRot)) return false;
+  const dx = (bPos?.[0] ?? 0) - (aPos?.[0] ?? 0);
+  const dz = (bPos?.[2] ?? 0) - (aPos?.[2] ?? 0);
+  const { axX, axZ, azX, azZ } = getLocalHorizontalAxes(aRot);
+  const localDx = Math.abs(dx * axX + dz * axZ);
+  const localDz = Math.abs(dx * azX + dz * azZ);
+  return localDx <= maxStepX && localDz <= maxOffsetZ;
+}
+
+export function sortBoxesAlongLocalX(boxList) {
+  if (!Array.isArray(boxList) || boxList.length <= 1) return boxList || [];
+  const { axX, axZ, azX, azZ } = getLocalHorizontalAxes(boxList[0]?.rotation);
+
+  return [...boxList].sort((a, b) => {
+    const projA = (a.position?.[0] ?? 0) * axX + (a.position?.[2] ?? 0) * axZ;
+    const projB = (b.position?.[0] ?? 0) * axX + (b.position?.[2] ?? 0) * axZ;
+    if (Math.abs(projA - projB) > 0.005) return projA - projB;
+    const perpA = (a.position?.[0] ?? 0) * azX + (a.position?.[2] ?? 0) * azZ;
+    const perpB = (b.position?.[0] ?? 0) * azX + (b.position?.[2] ?? 0) * azZ;
+    return perpA - perpB;
+  });
+}
+
+function getCanonicalLocalXAxis(rot = [0, 0, 0]) {
+  let { axX: dx, axZ: dz } = getLocalHorizontalAxes(rot);
+  if (Math.abs(dx) >= Math.abs(dz)) {
+    if (dx < 0) {
+      dx = -dx;
+      dz = -dz;
+    }
+  } else if (dz < 0) {
+    dx = -dx;
+    dz = -dz;
+  }
+  return [dx, dz];
+}
+
+function collectConnectedGroupBuckets(typedItems) {
+  const byGroupId = new Map();
+  const byParentId = new Map();
+
+  typedItems.forEach((it) => {
+    const gid = it.groupId || it.props?.groupId;
+    const pid = it.parentFolderId || it.props?.parentFolderId;
     if (gid) {
-      if (!groupMap[gid]) groupMap[gid] = [];
-      groupMap[gid].push(b);
+      if (!byGroupId.has(gid)) byGroupId.set(gid, []);
+      byGroupId.get(gid).push(it);
+    }
+    if (pid) {
+      if (!byParentId.has(pid)) byParentId.set(pid, []);
+      byParentId.get(pid).push(it);
     }
   });
 
-  const clusterBoxes = (boxList) => {
+  const visited = new Set();
+  const buckets = [];
+
+  typedItems.forEach((root) => {
+    if (visited.has(root.id)) return;
+    const gid0 = root.groupId || root.props?.groupId;
+    const pid0 = root.parentFolderId || root.props?.parentFolderId;
+    if (!gid0 && !pid0 && !root.isMultiplied && !root.props?.isMultiplied) {
+      return;
+    }
+
+    const bucket = [];
+    const queue = [root];
+    visited.add(root.id);
+
+    while (queue.length > 0) {
+      const curr = queue.shift();
+      bucket.push(curr);
+      const gid = curr.groupId || curr.props?.groupId;
+      const pid = curr.parentFolderId || curr.props?.parentFolderId;
+      const neighbors = [
+        ...(gid ? byGroupId.get(gid) || [] : []),
+        ...(pid ? byParentId.get(pid) || [] : []),
+      ];
+      neighbors.forEach((nb) => {
+        if (!visited.has(nb.id)) {
+          visited.add(nb.id);
+          queue.push(nb);
+        }
+      });
+    }
+
+    buckets.push(bucket);
+  });
+
+  return buckets;
+}
+
+/**
+ * Separa clusters desconectados/misturados de caixas plásticas (Trilhos) e Prateleiras G
+ * garantindo groupId, parentFolderId, parentFolderName e índices coerentes com o sistema atual.
+ */
+export function sanitizeMultipliedGroups(itemList) {
+  if (!Array.isArray(itemList) || itemList.length === 0) return itemList;
+
+  const boxes = itemList.filter((it) => it?.type === "box");
+  const drawers = itemList.filter((it) => it?.type === "drawer_g");
+  if (boxes.length === 0 && drawers.length === 0) return itemList;
+
+  const drawerParentIds = new Set();
+  drawers.forEach((d) => {
+    const pid = d.parentFolderId || d.props?.parentFolderId;
+    if (pid) drawerParentIds.add(pid);
+  });
+
+  const usedParentNames = new Set();
+  itemList.forEach((it) => {
+    if (!it) return;
+    const pName = String(it.parentFolderName || it.props?.parentFolderName || "")
+      .trim()
+      .toUpperCase();
+    if (pName) usedParentNames.add(pName);
+  });
+
+  const allocateParentName = (type) => {
+    if (type === "box") {
+      let n = 1;
+      while (usedParentNames.has(`TRILHO ${n}`)) n += 1;
+      const next = `Trilho ${n}`;
+      usedParentNames.add(next.toUpperCase());
+      return next;
+    }
+    let n = 1;
+    while (usedParentNames.has(`PRATELEIRA G ${n}`)) n += 1;
+    const next = `PRATELEIRA G ${n}`;
+    usedParentNames.add(next.toUpperCase());
+    return next;
+  };
+
+  const claimedGroupIds = new Set();
+  const claimedParentIds = new Set();
+  const claimedParentNames = new Set();
+  const updatesById = new Map();
+  const now = Date.now();
+  let allocSeq = 0;
+
+  const queueUpdate = (id, mutator) => {
+    const base = updatesById.get(id) || itemList.find((x) => x.id === id);
+    if (!base) return;
+    const cloned = deepCloneValue(base);
+    const changed = mutator(cloned);
+    if (changed) {
+      updatesById.set(id, cloned);
+    }
+  };
+
+  // 1) Sanitizar Prateleiras G (drawer_g)
+  const drawerBuckets = collectConnectedGroupBuckets(drawers);
+  drawerBuckets.forEach((bucket) => {
+    const colStacks = [];
+    bucket.forEach((d) => {
+      const dx = d.position?.[0] ?? 0;
+      const dz = d.position?.[2] ?? 0;
+      const dRot = d.rotation || [0, 0, 0];
+      let stack = colStacks.find(
+        (s) =>
+          Math.hypot(dx - s.x, dz - s.z) < 0.15 &&
+          areSameHorizontalOrientation(dRot, s.rot)
+      );
+      if (!stack) {
+        stack = { x: dx, z: dz, rot: dRot, items: [] };
+        colStacks.push(stack);
+      }
+      stack.items.push(d);
+    });
+
+    const visitedCols = new Set();
+    const spatialClusters = [];
+    colStacks.forEach((col, idx) => {
+      if (visitedCols.has(idx)) return;
+      const cluster = [];
+      const queue = [idx];
+      visitedCols.add(idx);
+      while (queue.length > 0) {
+        const cIdx = queue.shift();
+        const curr = colStacks[cIdx];
+        cluster.push(curr);
+        colStacks.forEach((nb, nbIdx) => {
+          if (visitedCols.has(nbIdx)) return;
+          if (
+            areSameHorizontalRow(
+              [curr.x, 0, curr.z],
+              curr.rot,
+              [nb.x, 0, nb.z],
+              nb.rot,
+              0.75,
+              0.25
+            )
+          ) {
+            visitedCols.add(nbIdx);
+            queue.push(nbIdx);
+          }
+        });
+      }
+      spatialClusters.push(cluster);
+    });
+
+    // Subdividir clusters espaciais em prateleiras válidas (1–4 colunas e mesma altura de níveis)
+    const shelves = [];
+    spatialClusters.forEach((cluster) => {
+      const [axisX, axisZ] = getCanonicalLocalXAxis(cluster[0]?.rot);
+      const sortedCols = [...cluster].sort((a, b) => {
+        const projA = a.x * axisX + a.z * axisZ;
+        const projB = b.x * axisX + b.z * axisZ;
+        if (Math.abs(projA - projB) > 0.01) return projA - projB;
+        return a.z - b.z;
+      });
+
+      let currentShelf = [];
+      sortedCols.forEach((col) => {
+        const colTiers = col.items.length;
+        const prevTiers =
+          currentShelf.length > 0 ? currentShelf[0].items.length : colTiers;
+        if (currentShelf.length >= 4 || colTiers !== prevTiers) {
+          if (currentShelf.length > 0) shelves.push(currentShelf);
+          currentShelf = [col];
+        } else {
+          currentShelf.push(col);
+        }
+      });
+      if (currentShelf.length > 0) shelves.push(currentShelf);
+    });
+
+    shelves.forEach((shelfCols) => {
+      const sample = shelfCols[0].items[0];
+      const origGid = sample.groupId || sample.props?.groupId;
+      const origPid = sample.parentFolderId || sample.props?.parentFolderId;
+      const origPName = String(
+        sample.parentFolderName || sample.props?.parentFolderName || ""
+      ).trim();
+
+      const canReuseOrig =
+        origGid &&
+        origPid &&
+        !claimedGroupIds.has(origGid) &&
+        !claimedParentIds.has(origPid) &&
+        !/^TRILHO\b/i.test(origPName) &&
+        (!origPName || !claimedParentNames.has(origPName.toUpperCase()));
+
+      let nextGid = origGid;
+      let nextPid = origPid;
+      let nextPName = origPName;
+
+      if (canReuseOrig) {
+        claimedGroupIds.add(nextGid);
+        claimedParentIds.add(nextPid);
+        nextPName = nextPName || allocateParentName("drawer_g");
+        claimedParentNames.add(nextPName.toUpperCase());
+        usedParentNames.add(nextPName.toUpperCase());
+      } else {
+        allocSeq += 1;
+        nextGid = `drawer_group_${now}_${allocSeq}`;
+        nextPid = `folder_drawer_${now}_${allocSeq}`;
+        nextPName = allocateParentName("drawer_g");
+        claimedGroupIds.add(nextGid);
+        claimedParentIds.add(nextPid);
+        claimedParentNames.add(nextPName.toUpperCase());
+      }
+
+      shelfCols.forEach((col, colIdx) => {
+        col.items.forEach((d) => {
+          queueUpdate(d.id, (clone) => {
+            if (!clone.props) clone.props = {};
+            const curGid = clone.groupId || clone.props.groupId;
+            const curPid = clone.parentFolderId || clone.props.parentFolderId;
+            const curPName =
+              clone.parentFolderName || clone.props.parentFolderName;
+            const curCol = clone.props.colIndex;
+            const curMult = Boolean(clone.isMultiplied || clone.props.isMultiplied);
+
+            if (
+              curGid === nextGid &&
+              curPid === nextPid &&
+              curPName === nextPName &&
+              curCol === colIdx &&
+              curMult
+            ) {
+              return false;
+            }
+
+            clone.isMultiplied = true;
+            clone.groupId = nextGid;
+            clone.parentFolderId = nextPid;
+            clone.parentFolderName = nextPName;
+            clone.props.isMultiplied = true;
+            clone.props.groupId = nextGid;
+            clone.props.parentFolderId = nextPid;
+            clone.props.parentFolderName = nextPName;
+            clone.props.colIndex = colIdx;
+            return true;
+          });
+        });
+      });
+    });
+  });
+
+  // 2) Sanitizar Caixas Plásticas (box)
+  const boxBuckets = collectConnectedGroupBuckets(boxes);
+  boxBuckets.forEach((bucket) => {
     const visited = new Set();
     const clusters = [];
-    boxList.forEach((b) => {
+
+    bucket.forEach((b) => {
       if (visited.has(b.id)) return;
       const cluster = [];
       const queue = [b];
       visited.add(b.id);
+
       while (queue.length > 0) {
         const curr = queue.shift();
         cluster.push(curr);
-        boxList.forEach((neighbor) => {
-          if (!visited.has(neighbor.id)) {
-            const dx = (curr.position?.[0] ?? 0) - (neighbor.position?.[0] ?? 0);
-            const dy = (curr.position?.[1] ?? 0) - (neighbor.position?.[1] ?? 0);
-            const dz = (curr.position?.[2] ?? 0) - (neighbor.position?.[2] ?? 0);
-            if (Math.hypot(dx, dy, dz) <= 0.65) {
-              visited.add(neighbor.id);
-              queue.push(neighbor);
-            }
+        bucket.forEach((nb) => {
+          if (visited.has(nb.id)) return;
+          const dy = Math.abs((curr.position?.[1] ?? 0) - (nb.position?.[1] ?? 0));
+          if (
+            dy <= 0.25 &&
+            areSameHorizontalRow(
+              curr.position,
+              curr.rotation,
+              nb.position,
+              nb.rotation,
+              0.7,
+              0.25
+            )
+          ) {
+            visited.add(nb.id);
+            queue.push(nb);
           }
         });
       }
       clusters.push(cluster);
     });
-    return clusters;
-  };
-
-  Object.entries(groupMap).forEach(([gid, groupBoxes]) => {
-    const clusters = clusterBoxes(groupBoxes);
-    if (clusters.length > 1) {
-      clusters.forEach((cluster, idx) => {
-        if (idx > 0) {
-          const splitGid = `${gid}_split_${idx}_${Date.now()}`;
-          cluster.forEach((b) => {
-            b.groupId = splitGid;
-            if (!b.props) b.props = {};
-            b.props.groupId = splitGid;
-          });
-        }
-      });
-    }
 
     clusters.forEach((cluster) => {
-      if (cluster.length > 1) {
-        const sorted = [...cluster].sort((a, b) => {
-          const numA = parseInt(a.name?.match(/\s+(\d+)$/)?.[1] || "0", 10);
-          const numB = parseInt(b.name?.match(/\s+(\d+)$/)?.[1] || "0", 10);
-          if (numA && numB) return numA - numB;
-          const dx = (a.position?.[0] ?? 0) - (b.position?.[0] ?? 0);
-          if (Math.abs(dx) > 0.001) return dx;
-          return (a.position?.[2] ?? 0) - (b.position?.[2] ?? 0);
+      if (cluster.length === 1) {
+        const b = cluster[0];
+        queueUpdate(b.id, (clone) => {
+          if (!clone.props) clone.props = {};
+          const hadGroup = Boolean(
+            clone.groupId ||
+              clone.props.groupId ||
+              clone.parentFolderId ||
+              clone.props.parentFolderId ||
+              clone.isMultiplied ||
+              clone.props.isMultiplied ||
+              clone.props.connectedLeft ||
+              clone.props.connectedRight
+          );
+          if (!hadGroup) return false;
+          delete clone.groupId;
+          delete clone.parentFolderId;
+          delete clone.parentFolderName;
+          clone.isMultiplied = false;
+          delete clone.props.groupId;
+          delete clone.props.parentFolderId;
+          delete clone.props.parentFolderName;
+          clone.props.isMultiplied = false;
+          clone.props.connectedLeft = false;
+          clone.props.connectedRight = false;
+          return true;
         });
-
-        sorted.forEach((b, idx) => {
-          if (!b.props) b.props = {};
-          b.props.connectedLeft = idx > 0;
-          b.props.connectedRight = idx < sorted.length - 1;
-        });
+        return;
       }
+
+      const sorted = sortBoxesAlongLocalX(cluster);
+
+      const sample = sorted[0];
+      const { axX: localDirX, axZ: localDirZ } = getLocalHorizontalAxes(sample?.rotation);
+      const colStep = CAIXA_LARGURA + GAP_Y;
+      const anchorPos = sample.position || [0, 0, 0];
+
+      const isWhiteVaralGroup = sorted.some((it) => {
+        const p = it.props || {};
+        const rail = Boolean(p.rail || p.trilho);
+        const varal = Boolean(rail && (p.varal || p.showVaral));
+        if (!varal) return false;
+        const boxCol = String(p.boxColor || DEFAULT_BOX_COLOR).toUpperCase();
+        const isWhiteCol = boxCol === DEFAULT_BOX_COLOR || boxCol === "#FFFFFF";
+        const hasWhiteSelected =
+          Array.isArray(p.selectedColors) &&
+          p.selectedColors.some((c) => {
+            const up = String(c).toUpperCase();
+            return up === DEFAULT_BOX_COLOR || up === "#FFFFFF";
+          });
+        return isWhiteCol || hasWhiteSelected;
+      });
+      const origGid = sample.groupId || sample.props?.groupId;
+      const origPid = sample.parentFolderId || sample.props?.parentFolderId;
+      const origPName = String(
+        sample.parentFolderName || sample.props?.parentFolderName || ""
+      ).trim();
+
+      const canReuseOrig =
+        origGid &&
+        origPid &&
+        !drawerParentIds.has(origPid) &&
+        !claimedGroupIds.has(origGid) &&
+        !claimedParentIds.has(origPid) &&
+        !/^PRATELEIRA\s+G\b/i.test(origPName) &&
+        (!origPName || !claimedParentNames.has(origPName.toUpperCase()));
+
+      let nextGid = origGid;
+      let nextPid = origPid;
+      let nextPName = origPName;
+
+      if (canReuseOrig) {
+        claimedGroupIds.add(nextGid);
+        claimedParentIds.add(nextPid);
+        nextPName = nextPName || allocateParentName("box");
+        claimedParentNames.add(nextPName.toUpperCase());
+        usedParentNames.add(nextPName.toUpperCase());
+      } else {
+        allocSeq += 1;
+        nextGid = `box_group_${now}_${allocSeq}`;
+        nextPid = `folder_box_${now}_${allocSeq}`;
+        nextPName = allocateParentName("box");
+        claimedGroupIds.add(nextGid);
+        claimedParentIds.add(nextPid);
+        claimedParentNames.add(nextPName.toUpperCase());
+      }
+
+      sorted.forEach((b, idx) => {
+        const connLeft = idx > 0;
+        const connRight = idx < sorted.length - 1;
+        const targetX =
+          Math.round((anchorPos[0] + idx * colStep * localDirX) * 10000) / 10000;
+        const targetZ =
+          Math.round((anchorPos[2] + idx * colStep * localDirZ) * 10000) / 10000;
+
+        queueUpdate(b.id, (clone) => {
+          if (!clone.props) clone.props = {};
+          const curGid = clone.groupId || clone.props.groupId;
+          const curPid = clone.parentFolderId || clone.props.parentFolderId;
+          const curPName =
+            clone.parentFolderName || clone.props.parentFolderName;
+          const curMult = Boolean(clone.isMultiplied || clone.props.isMultiplied);
+          const curLeft = Boolean(clone.props.connectedLeft);
+          const curRight = Boolean(clone.props.connectedRight);
+          const curPos = clone.position || [0, 0, 0];
+          const needsPosAlign =
+            isWhiteVaralGroup &&
+            (Math.abs(curPos[0] - targetX) > 0.004 ||
+              Math.abs(curPos[2] - targetZ) > 0.004);
+
+          if (
+            curGid === nextGid &&
+            curPid === nextPid &&
+            curPName === nextPName &&
+            curMult &&
+            curLeft === connLeft &&
+            curRight === connRight &&
+            !needsPosAlign
+          ) {
+            return false;
+          }
+
+          if (needsPosAlign) {
+            clone.position = [targetX, curPos[1] ?? anchorPos[1], targetZ];
+          }
+          clone.isMultiplied = true;
+          clone.groupId = nextGid;
+          clone.parentFolderId = nextPid;
+          clone.parentFolderName = nextPName;
+          clone.props.isMultiplied = true;
+          clone.props.groupId = nextGid;
+          clone.props.parentFolderId = nextPid;
+          clone.props.parentFolderName = nextPName;
+          clone.props.connectedLeft = connLeft;
+          clone.props.connectedRight = connRight;
+          return true;
+        });
+      });
     });
   });
 
-  return itemList;
+  if (updatesById.size === 0) return itemList;
+  return itemList.map((it) => updatesById.get(it.id) || it);
+}
+
+export const sanitizeBoxGroups = sanitizeMultipliedGroups;
+
+/**
+ * Verifica se o grupo/pasta do item selecionado possui mistura de tipos ou clusters desconectados.
+ */
+export function hasGroupSeparationIssues(items, item) {
+  if (!Array.isArray(items) || !item) return false;
+  const gid = item.groupId || item.props?.groupId;
+  const pid = item.parentFolderId || item.props?.parentFolderId;
+  if (!gid && !pid) return false;
+
+  const related = items.filter((it) => {
+    if (!it) return false;
+    const itGid = it.groupId || it.props?.groupId;
+    const itPid = it.parentFolderId || it.props?.parentFolderId;
+    return Boolean((gid && itGid === gid) || (pid && itPid === pid));
+  });
+  if (related.length === 0) return false;
+
+  return sanitizeMultipliedGroups(related) !== related;
 }
 
 /**
@@ -588,7 +1042,7 @@ export function syncAddressFoldersInList(prev, nextPrefix, prevPrefix) {
     };
   });
 
-  return changed ? next : prev;
+  return changed ? sanitizeMultipliedGroups(next) : sanitizeMultipliedGroups(prev);
 }
 
 /**

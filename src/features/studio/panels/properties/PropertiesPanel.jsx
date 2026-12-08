@@ -31,10 +31,15 @@ const TYPE_LABELS = {
  */
 export default function PropertiesPanel({
   item,
+  selectedItems = [],
   items = [],
   onUpdateProps,
+  onUpdateTransform,
+  onUpdateTransforms,
   onMultiplyColumns,
   onSeparateItem,
+  onSeparateMisgrouped,
+  targetRegistryRef,
 }) {
   if (!item) {
     return (
@@ -76,18 +81,28 @@ export default function PropertiesPanel({
         return (
           <BoxRailPropertiesEditor
             item={item}
+            selectedItems={selectedItems}
             items={items}
             onUpdateProps={onUpdateProps}
+            onUpdateTransform={onUpdateTransform}
+            onUpdateTransforms={onUpdateTransforms}
             onMultiplyColumns={onMultiplyColumns}
+            onSeparateMisgrouped={onSeparateMisgrouped}
+            targetRegistryRef={targetRegistryRef}
           />
         );
       case "drawer_g":
         return (
           <DrawerShelfPropertiesEditor
             item={item}
+            selectedItems={selectedItems}
             items={items}
             onUpdateProps={onUpdateProps}
+            onUpdateTransform={onUpdateTransform}
+            onUpdateTransforms={onUpdateTransforms}
             onMultiplyColumns={onMultiplyColumns}
+            onSeparateMisgrouped={onSeparateMisgrouped}
+            targetRegistryRef={targetRegistryRef}
           />
         );
       case "floor":

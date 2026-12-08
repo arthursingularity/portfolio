@@ -226,50 +226,68 @@ export function useOutlinerTree({
       if (node.type === "item") {
         pushItemRows(node.item, 0, null);
       } else if (node.type === "parentFolder") {
+        const parentTop = y;
         rows.push({
           key: `parent-${node.id}`,
           kind: "folder",
           node,
           depth: 0,
-          top: y,
+          top: parentTop,
           height: ROW_H,
         });
         y += ROW_H;
 
-        if (expandedFolders[node.id] !== false) {
+        if (expandedFolders[node.id] === true) {
           for (let c = 0; c < node.children.length; c++) {
             const childFolder = node.children[c];
+            const childTop = y;
             rows.push({
               key: `folder-${childFolder.id}`,
               kind: "folder",
               node: childFolder,
               depth: 1,
-              top: y,
+              top: childTop,
               height: ROW_H,
             });
             y += ROW_H;
 
-            if (expandedFolders[childFolder.id] !== false) {
+            if (expandedFolders[childFolder.id] === true) {
               for (let j = 0; j < childFolder.items.length; j++) {
                 pushItemRows(childFolder.items[j], 2, childFolder.name);
               }
+            } else {
+              for (let j = 0; j < childFolder.items.length; j++) {
+                const it = childFolder.items[j];
+                if (!topMap.has(it.id)) topMap.set(it.id, childTop);
+              }
             }
+          }
+        } else {
+          for (let j = 0; j < node.items.length; j++) {
+            const it = node.items[j];
+            if (!topMap.has(it.id)) topMap.set(it.id, parentTop);
           }
         }
       } else {
+        const folderTop = y;
         rows.push({
           key: `folder-${node.id}`,
           kind: "folder",
           node,
           depth: 0,
-          top: y,
+          top: folderTop,
           height: ROW_H,
         });
         y += ROW_H;
 
-        if (expandedFolders[node.id] !== false) {
+        if (expandedFolders[node.id] === true) {
           for (let j = 0; j < node.items.length; j++) {
             pushItemRows(node.items[j], 1, node.name);
+          }
+        } else {
+          for (let j = 0; j < node.items.length; j++) {
+            const it = node.items[j];
+            if (!topMap.has(it.id)) topMap.set(it.id, folderTop);
           }
         }
       }

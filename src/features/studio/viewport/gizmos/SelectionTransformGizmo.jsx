@@ -69,14 +69,21 @@ export default function SelectionTransformGizmo({
     return Array.from(map.values()).filter((it) => !isItemMovementLocked(it));
   }, [activeSelectedItems, allItems]);
 
+  const isGizmoActive =
+    effectiveGroupItems.length > 0 &&
+    !hideGizmo &&
+    !isModalGrab &&
+    transformMode !== "select" &&
+    transformMode !== "size";
+
   // Centro inicial computado puramente dos dados de estado (sem ler refs no render)
   const initialCenter = useMemo(() => {
-    if (effectiveGroupItems.length === 0) return new THREE.Vector3(0, 0, 0);
+    if (!isGizmoActive) return new THREE.Vector3(0, 0, 0);
     return getSelectionWorldCenter(effectiveGroupItems, null);
-  }, [effectiveGroupItems]);
+  }, [isGizmoActive, effectiveGroupItems]);
 
   useEffect(() => {
-    if (pivotNode && !isDraggingRef.current) {
+    if (isGizmoActive && pivotNode && !isDraggingRef.current) {
       const center =
         effectiveGroupItems.length > 0
           ? getSelectionWorldCenter(effectiveGroupItems, targetRegistryRef?.current)
@@ -88,7 +95,7 @@ export default function SelectionTransformGizmo({
         controlsRef.current.updateMatrixWorld();
       }
     }
-  }, [pivotNode, initialCenter, effectiveGroupItems, targetRegistryRef]);
+  }, [isGizmoActive, pivotNode, initialCenter, effectiveGroupItems, targetRegistryRef]);
 
   const fixGizmoCones = useCallback((controls) => {
     if (!controls) return false;
@@ -128,6 +135,7 @@ export default function SelectionTransformGizmo({
   const lastCenterCheckRef = useRef({ version: -1, center: new THREE.Vector3() });
 
   useFrame(() => {
+    if (!isGizmoActive) return;
     const controls = controlsRef.current;
     if (controls && !controls._conesFixed) {
       fixGizmoCones(controls);

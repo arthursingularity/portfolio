@@ -2,7 +2,10 @@
 
 import React, { useMemo, useState } from "react";
 import { BOX_PALETTE_COLORS, DEFAULT_BOX_COLOR } from "@/domain/warehouse/crateCatalog";
+import { getItemsInSameGroupOrParent } from "@/three/transformMath";
 import AddressTypeToggle from "../shared/AddressTypeToggle";
+import HorizontalAlignButton from "../shared/HorizontalAlignButton";
+import SeparateGroupButton from "../shared/SeparateGroupButton";
 
 const CRATE_LEVEL_OPTIONS = [0, 1, 2, 3, 4, 5, 6];
 
@@ -11,9 +14,14 @@ const CRATE_LEVEL_OPTIONS = [0, 1, 2, 3, 4, 5, 6];
  */
 export default function BoxRailPropertiesEditor({
   item,
+  selectedItems = [],
   items,
   onUpdateProps,
+  onUpdateTransform,
+  onUpdateTransforms,
   onMultiplyColumns,
+  onSeparateMisgrouped,
+  targetRegistryRef,
 }) {
   const [boxMultiplier, setBoxMultiplier] = useState(1);
 
@@ -25,15 +33,18 @@ export default function BoxRailPropertiesEditor({
   const hasVaral = Boolean(hasRail && (item.props?.varal || item.props?.showVaral));
   const hasDoubleRail = Boolean(item.props?.doubleRail || item.props?.trilhoDuplo);
 
-  const targetGroupId = item.groupId || item.props?.groupId;
-  const boxGroupCount = useMemo(() => {
-    if (!targetGroupId) return 1;
-    return items.filter(
-      (it) =>
-        it.type === "box" &&
-        (it.groupId === targetGroupId || it.props?.groupId === targetGroupId)
-    ).length;
-  }, [items, targetGroupId]);
+  const boxGroupItems = useMemo(
+    () => getItemsInSameGroupOrParent(items, item, "box"),
+    [items, item]
+  );
+  const boxGroupCount = boxGroupItems.length;
+
+  const isMultiColumnGroup = boxGroupCount >= 2;
+  const alignTargetItems = isMultiColumnGroup ? boxGroupItems : selectedItems;
+  const alignUnitKey = useMemo(
+    () => (isMultiColumnGroup ? (it) => `item:${it.id}` : undefined),
+    [isMultiColumnGroup]
+  );
 
   const isBoxMultiplied = Boolean(
     item.isMultiplied ||
@@ -211,6 +222,20 @@ export default function BoxRailPropertiesEditor({
             {isBoxMultiplied ? "Já multiplicado" : "Multiplicar"}
           </button>
         </div>
+        <HorizontalAlignButton
+          targetItems={alignTargetItems}
+          primaryItem={item}
+          getUnitKey={alignUnitKey}
+          targetRegistryRef={targetRegistryRef}
+          onUpdateTransform={onUpdateTransform}
+          onUpdateTransforms={onUpdateTransforms}
+          disabledTitle="Necessário 2 ou mais colunas ou caixas selecionadas para alinhar"
+        />
+        <SeparateGroupButton
+          items={items}
+          item={item}
+          onSeparateMisgrouped={onSeparateMisgrouped}
+        />
       </div>
 
       <div className="flex flex-col gap-1.5">

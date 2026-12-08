@@ -23,8 +23,9 @@ import {
   computeSeparatedItems,
   deepCloneValue,
   expandSelectionForClone,
-  sanitizeBoxGroups,
   sanitizeLoadedItems,
+  sanitizeMultipliedGroups,
+  sortBoxesAlongLocalX,
   syncAddressFoldersInList,
   syncRackItemsInList,
 } from "./sceneOperations";
@@ -44,8 +45,7 @@ import {
 export function useSectorStudioStore(projectName = "33") {
   const [items, setItems] = useState(() => {
     const saved = loadSceneFromStorage();
-    const initial = saved ? sanitizeLoadedItems(saved) : WAREHOUSE_TEMPLATE;
-    return sanitizeBoxGroups([...initial]);
+    return saved ? sanitizeLoadedItems(saved) : WAREHOUSE_TEMPLATE;
   });
 
   const [selectedIds, setSelectedIds] = useState([]);
@@ -255,14 +255,7 @@ export function useSectorStudioStore(projectName = "33") {
         if (groupBoxes.length > 0) {
           connectedBoxIds = new Set(groupBoxes.map((it) => it.id));
           if (groupBoxes.length > 1) {
-            const sorted = [...groupBoxes].sort((a, b) => {
-              const numA = parseInt(a.name?.match(/\s+(\d+)$/)?.[1] || "0", 10);
-              const numB = parseInt(b.name?.match(/\s+(\d+)$/)?.[1] || "0", 10);
-              if (numA && numB) return numA - numB;
-              const dx = (a.position?.[0] ?? 0) - (b.position?.[0] ?? 0);
-              if (Math.abs(dx) > 0.001) return dx;
-              return (a.position?.[2] ?? 0) - (b.position?.[2] ?? 0);
-            });
+            const sorted = sortBoxesAlongLocalX(groupBoxes);
             connectionMap = new Map();
             sorted.forEach((b, idx) => {
               connectionMap.set(b.id, {
@@ -782,6 +775,14 @@ export function useSectorStudioStore(projectName = "33") {
     [items, pushHistory]
   );
 
+  const separateMisgroupedGroups = useCallback(() => {
+    const next = sanitizeMultipliedGroups(items);
+    if (next === items) return false;
+    pushHistory(items);
+    setItems(next);
+    return true;
+  }, [items, pushHistory]);
+
   const selectedIdsSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedItem = useMemo(
     () => (selectedId ? items.find((it) => it.id === selectedId) || null : null),
@@ -814,6 +815,7 @@ export function useSectorStudioStore(projectName = "33") {
     multiplyColumns,
     joinItems,
     separateItem,
+    separateMisgroupedGroups,
     removeItem,
     toggleVisibility,
     toggleMainFloor,

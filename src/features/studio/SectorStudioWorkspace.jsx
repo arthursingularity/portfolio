@@ -64,6 +64,7 @@ export default function SectorStudioWorkspace() {
     multiplyColumns,
     joinItems,
     separateItem,
+    separateMisgroupedGroups,
     removeItem,
     toggleVisibility,
     toggleMainFloor,
@@ -341,10 +342,15 @@ export default function SectorStudioWorkspace() {
         <div className="col-start-2 row-start-2 relative w-full h-full min-h-0 min-w-0 rounded-lg overflow-hidden border border-white/[0.08] bg-[#1e1e21] flex flex-col">
           <PropertiesPanel
             item={selectedItem}
+            selectedItems={selectedItems}
             items={items}
             onUpdateProps={updateProps}
+            onUpdateTransform={updateTransform}
+            onUpdateTransforms={updateTransforms}
             onMultiplyColumns={multiplyColumns}
             onSeparateItem={separateItem}
+            onSeparateMisgrouped={separateMisgroupedGroups}
+            targetRegistryRef={targetRegistryRef}
           />
         </div>
       </div>

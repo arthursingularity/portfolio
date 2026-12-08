@@ -1,13 +1,20 @@
 "use client";
 
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Search } from "@carbon/icons-react";
-import { Icon } from "@iconify/react";
 import {
   isGeneratedObjectCode,
   normalizeAddressFolderName,
 } from "@/domain/warehouse/addressCodes";
 import { isAddressItemType } from "@/domain/warehouse/modelCapabilities";
+import { ChevronIcon, FolderIcon } from "./OutlinerIcons";
 import {
   OutlinerCompartmentRow,
   OutlinerFolderRow,
@@ -46,6 +53,9 @@ function SceneOutlinerPanel({
   const treeContainerRef = useRef(null);
   const lastAnchorIdRef = useRef(null);
   const isShiftSelectingRef = useRef(false);
+  const skipAutoExpandRef = useRef(false);
+  const scrollRafRef = useRef(null);
+  const pendingScrollTopRef = useRef(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(400);
 
@@ -99,16 +109,14 @@ function SceneOutlinerPanel({
   });
 
   const latestItemsRef = useRef(items);
-  const latestGetFolderKeyRef = useRef(getFolderKey);
   const latestGetParentFolderKeyRef = useRef(getParentFolderKey);
   const latestItemTopByIdRef = useRef(itemTopById);
 
   useLayoutEffect(() => {
     latestItemsRef.current = items;
-    latestGetFolderKeyRef.current = getFolderKey;
     latestGetParentFolderKeyRef.current = getParentFolderKey;
     latestItemTopByIdRef.current = itemTopById;
-  }, [items, getFolderKey, getParentFolderKey, itemTopById]);
+  }, [items, getParentFolderKey, itemTopById]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -117,20 +125,17 @@ function SceneOutlinerPanel({
     const parentKey = targetItem
       ? latestGetParentFolderKeyRef.current(targetItem)
       : null;
-    const folderKey = targetItem ? latestGetFolderKeyRef.current(targetItem) : null;
 
     const expandTimer = setTimeout(() => {
       setCollectionExpanded((prev) => (prev ? prev : true));
-      if (parentKey || folderKey) {
+      if (skipAutoExpandRef.current) {
+        skipAutoExpandRef.current = false;
+        return;
+      }
+      if (parentKey) {
         setExpandedFolders((prev) => {
-          let next = prev;
-          if (parentKey && next[parentKey] === false) {
-            next = { ...next, [parentKey]: true };
-          }
-          if (folderKey && next[folderKey] === false) {
-            next = { ...next, [folderKey]: true };
-          }
-          return next;
+          if (prev[parentKey] === true) return prev;
+          return { ...prev, [parentKey]: true };
         });
       }
     }, 0);
@@ -148,12 +153,13 @@ function SceneOutlinerPanel({
       const curH = container.clientHeight;
 
       if (absTop < curTop + 4) {
-        container.scrollTo({ top: Math.max(0, absTop - 26), behavior: "smooth" });
+        const nextTop = Math.max(0, absTop - 26);
+        container.scrollTop = nextTop;
+        setScrollTop(nextTop);
       } else if (absTop + 26 > curTop + curH - 4) {
-        container.scrollTo({
-          top: Math.max(0, absTop - curH + 52),
-          behavior: "smooth",
-        });
+        const nextTop = Math.max(0, absTop - curH + 52);
+        container.scrollTop = nextTop;
+        setScrollTop(nextTop);
       }
     }, 45);
 
@@ -163,153 +169,201 @@ function SceneOutlinerPanel({
     };
   }, [selectedId]);
 
-  const startEditingItem = (id, currentName) => {
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleTreeScroll = useCallback((e) => {
+    pendingScrollTopRef.current = e.currentTarget.scrollTop;
+    if (scrollRafRef.current === null) {
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        setScrollTop(pendingScrollTopRef.current);
+      });
+    }
+  }, []);
+
+  const startEditingItem = useCallback((id, currentName) => {
     if (isGeneratedObjectCode(currentName)) return;
     setEditingItemId(id);
     setTempItemName(currentName || "");
-  };
+  }, []);
 
-  const commitItemName = (id, currentName) => {
-    if (isGeneratedObjectCode(currentName)) {
+  const cancelEditItem = useCallback(() => setEditingItemId(null), []);
+  const cancelEditComp = useCallback(() => setEditingCompKey(null), []);
+  const cancelEditFolder = useCallback(() => setEditingFolderId(null), []);
+
+  const commitItemName = useCallback(
+    (id, currentName) => {
+      if (isGeneratedObjectCode(currentName)) {
+        setEditingItemId(null);
+        return;
+      }
+      const val = tempItemName.trim();
+      if (val && val !== currentName) {
+        onUpdateName?.(id, val);
+      }
       setEditingItemId(null);
-      return;
-    }
-    const val = tempItemName.trim();
-    if (val && val !== currentName) {
-      onUpdateName?.(id, val);
-    }
-    setEditingItemId(null);
-  };
+    },
+    [tempItemName, onUpdateName]
+  );
 
-  const toggleFolderExpanded = (folderId) => {
+  const toggleFolderExpanded = useCallback((folderId) => {
     setExpandedFolders((prev) => ({
       ...prev,
-      [folderId]: prev[folderId] !== undefined ? !prev[folderId] : false,
+      [folderId]: !prev[folderId],
     }));
-  };
+  }, []);
 
-  const startEditingFolder = (folderId, currentName) => {
+  const startEditingFolder = useCallback((folderId, currentName) => {
     setEditingFolderId(folderId);
     setTempFolderName(currentName || "");
-  };
+  }, []);
 
-  const commitFolderName = (folderId, currentName, folderItems, nodeType = "folder") => {
-    const val = tempFolderName.trim();
-    if (val) {
-      const targetItem =
-        (Array.isArray(folderItems) && folderItems[0]) ||
-        items.find((it) =>
-          nodeType === "parentFolder"
-            ? getParentFolderKey(it) === folderId
-            : getFolderKey(it) === folderId
-        );
+  const commitFolderName = useCallback(
+    (folderId, currentName, folderItems, nodeType = "folder") => {
+      const val = tempFolderName.trim();
+      if (val) {
+        const targetItem =
+          (Array.isArray(folderItems) && folderItems[0]) ||
+          items.find((it) =>
+            nodeType === "parentFolder"
+              ? getParentFolderKey(it) === folderId
+              : getFolderKey(it) === folderId
+          );
 
-      if (nodeType === "parentFolder") {
-        if (targetItem && val !== currentName) {
-          onUpdateProps?.(targetItem.id, {
-            parentFolderId: folderId,
-            parentFolderName: val,
-          });
-        }
-      } else {
-        const isAddrFolder = targetItem && isAddressItemType(targetItem.type);
-        const finalName = isAddrFolder
-          ? normalizeAddressFolderName(val, currentPrefix)
-          : val;
+        if (nodeType === "parentFolder") {
+          if (targetItem && val !== currentName) {
+            onUpdateProps?.(targetItem.id, {
+              parentFolderId: folderId,
+              parentFolderName: val,
+            });
+          }
+        } else {
+          const isAddrFolder = targetItem && isAddressItemType(targetItem.type);
+          const finalName = isAddrFolder
+            ? normalizeAddressFolderName(val, currentPrefix)
+            : val;
 
-        if (targetItem && finalName && finalName !== currentName) {
-          onUpdateProps?.(targetItem.id, { folderId, folderName: finalName });
+          if (targetItem && finalName && finalName !== currentName) {
+            onUpdateProps?.(targetItem.id, { folderId, folderName: finalName });
+          }
         }
       }
-    }
-    setEditingFolderId(null);
-  };
+      setEditingFolderId(null);
+    },
+    [
+      tempFolderName,
+      items,
+      getParentFolderKey,
+      getFolderKey,
+      onUpdateProps,
+      currentPrefix,
+    ]
+  );
 
-  const startEditingComp = (itemId, compIdx, currentDisplayName) => {
+  const startEditingComp = useCallback((itemId, compIdx, currentDisplayName) => {
     setEditingCompKey(`${itemId}-${compIdx}`);
     setTempCompName(currentDisplayName || "");
-  };
+  }, []);
 
-  const commitCompName = (item, compIdx, folderName) => {
-    const val = tempCompName.trim();
-    if (val && item.props?.compartments) {
-      const storedVal =
-        folderName && val.startsWith(folderName) && val.length > folderName.length
-          ? val.slice(folderName.length)
-          : val;
-      const updated = item.props.compartments.map((c, i) =>
-        i === compIdx ? { ...c, name: storedVal } : c
-      );
-      onUpdateProps?.(item.id, { compartments: updated });
-    }
-    setEditingCompKey(null);
-  };
+  const commitCompName = useCallback(
+    (item, compIdx, folderName) => {
+      const val = tempCompName.trim();
+      if (val && item.props?.compartments) {
+        const storedVal =
+          folderName && val.startsWith(folderName) && val.length > folderName.length
+            ? val.slice(folderName.length)
+            : val;
+        const updated = item.props.compartments.map((c, i) =>
+          i === compIdx ? { ...c, name: storedVal } : c
+        );
+        onUpdateProps?.(item.id, { compartments: updated });
+      }
+      setEditingCompKey(null);
+    },
+    [tempCompName, onUpdateProps]
+  );
 
-  const handleItemClick = (e, clickedId) => {
-    if (e.shiftKey) {
-      e.preventDefault();
-      isShiftSelectingRef.current = true;
+  const handleItemClick = useCallback(
+    (e, clickedId) => {
+      if (e.shiftKey) {
+        e.preventDefault();
+        isShiftSelectingRef.current = true;
 
-      const anchorId =
-        lastAnchorIdRef.current &&
-        filteredItems.some((it) => it.id === lastAnchorIdRef.current)
-          ? lastAnchorIdRef.current
-          : selectedId && filteredItems.some((it) => it.id === selectedId)
-            ? selectedId
-            : null;
+        const anchorId =
+          lastAnchorIdRef.current &&
+          filteredItems.some((it) => it.id === lastAnchorIdRef.current)
+            ? lastAnchorIdRef.current
+            : selectedId && filteredItems.some((it) => it.id === selectedId)
+              ? selectedId
+              : null;
 
-      if (!anchorId) {
+        if (!anchorId) {
+          lastAnchorIdRef.current = clickedId;
+          if (onSelectMultiple) onSelectMultiple([clickedId]);
+          else onSelect?.(clickedId, false);
+          return;
+        }
+
+        const fromIndex = filteredItems.findIndex((it) => it.id === anchorId);
+        const toIndex = filteredItems.findIndex((it) => it.id === clickedId);
+        if (fromIndex !== -1 && toIndex !== -1) {
+          const start = Math.min(fromIndex, toIndex);
+          const end = Math.max(fromIndex, toIndex);
+          const rangeIds = filteredItems.slice(start, end + 1).map((it) => it.id);
+          if (onSelectMultiple) onSelectMultiple(rangeIds);
+          else onSelect?.(rangeIds);
+        }
+      } else if (e.ctrlKey || e.metaKey) {
+        lastAnchorIdRef.current = clickedId;
+        onSelect?.(clickedId, true);
+      } else {
         lastAnchorIdRef.current = clickedId;
         if (onSelectMultiple) onSelectMultiple([clickedId]);
         else onSelect?.(clickedId, false);
-        return;
       }
+    },
+    [filteredItems, selectedId, onSelectMultiple, onSelect]
+  );
 
-      const fromIndex = filteredItems.findIndex((it) => it.id === anchorId);
-      const toIndex = filteredItems.findIndex((it) => it.id === clickedId);
-      if (fromIndex !== -1 && toIndex !== -1) {
-        const start = Math.min(fromIndex, toIndex);
-        const end = Math.max(fromIndex, toIndex);
-        const rangeIds = filteredItems.slice(start, end + 1).map((it) => it.id);
-        if (onSelectMultiple) onSelectMultiple(rangeIds);
-        else onSelect?.(rangeIds);
+  const handleFolderClick = useCallback(
+    (e, folderNode) => {
+      skipAutoExpandRef.current = true;
+      const folderItemIds = folderNode.items.map((it) => it.id);
+      if (e.shiftKey) {
+        e.preventDefault();
+        const nextSelection = Array.from(
+          new Set([...(selectedIds || []), ...folderItemIds])
+        );
+        if (onSelectMultiple) onSelectMultiple(nextSelection);
+        else onSelect?.(nextSelection);
+      } else if (e.ctrlKey || e.metaKey) {
+        const allSelected = folderItemIds.every((id) => selectedIds?.includes(id));
+        const nextSelection = allSelected
+          ? (selectedIds || []).filter((id) => !folderItemIds.includes(id))
+          : Array.from(new Set([...(selectedIds || []), ...folderItemIds]));
+        if (onSelectMultiple) onSelectMultiple(nextSelection);
+        else onSelect?.(nextSelection);
+      } else if (onSelectMultiple) {
+        onSelectMultiple(folderItemIds);
+      } else {
+        onSelect?.(folderItemIds);
       }
-    } else if (e.ctrlKey || e.metaKey) {
-      lastAnchorIdRef.current = clickedId;
-      onSelect?.(clickedId, true);
-    } else {
-      lastAnchorIdRef.current = clickedId;
-      if (onSelectMultiple) onSelectMultiple([clickedId]);
-      else onSelect?.(clickedId, false);
-    }
-  };
+    },
+    [selectedIds, onSelectMultiple, onSelect]
+  );
 
-  const handleFolderClick = (e, folderNode) => {
-    const folderItemIds = folderNode.items.map((it) => it.id);
-    if (e.shiftKey) {
-      e.preventDefault();
-      const nextSelection = Array.from(
-        new Set([...(selectedIds || []), ...folderItemIds])
-      );
-      if (onSelectMultiple) onSelectMultiple(nextSelection);
-      else onSelect?.(nextSelection);
-    } else if (e.ctrlKey || e.metaKey) {
-      const allSelected = folderItemIds.every((id) => selectedIds?.includes(id));
-      const nextSelection = allSelected
-        ? (selectedIds || []).filter((id) => !folderItemIds.includes(id))
-        : Array.from(new Set([...(selectedIds || []), ...folderItemIds]));
-      if (onSelectMultiple) onSelectMultiple(nextSelection);
-      else onSelect?.(nextSelection);
-    } else if (onSelectMultiple) {
-      onSelectMultiple(folderItemIds);
-    } else {
-      onSelect?.(folderItemIds);
-    }
-  };
-
-  const toggleFolderVisibility = (folderNode) => {
-    onToggleVisibility?.(folderNode.items.map((it) => it.id));
-  };
+  const toggleFolderVisibility = useCallback(
+    (folderNode) => {
+      onToggleVisibility?.(folderNode.items.map((it) => it.id));
+    },
+    [onToggleVisibility]
+  );
 
   return (
     <aside className="w-full flex-1 min-h-0 flex flex-col select-none overflow-hidden">
@@ -336,7 +390,7 @@ function SceneOutlinerPanel({
 
         <div
           ref={treeContainerRef}
-          onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+          onScroll={handleTreeScroll}
           className="flex-1 min-h-0 overflow-y-auto text-[11px] py-1 select-none"
         >
           <div className="flex items-center justify-between px-2.5 py-1 text-white/70 hover:bg-white/[0.03]">
@@ -347,24 +401,16 @@ function SceneOutlinerPanel({
                 className="p-0.5 text-white/50 hover:text-white cursor-pointer"
                 title={collectionExpanded ? "Recolher" : "Expandir"}
               >
-                <Icon
-                  icon={
-                    collectionExpanded
-                      ? "akar-icons:chevron-down"
-                      : "akar-icons:chevron-right"
-                  }
-                  className="text-white text-[13px]"
-                />
+                <ChevronIcon open={collectionExpanded} className="text-white" />
               </button>
-              <Icon
-                icon={
-                  collectionExpanded
-                    ? "ant-design:folder-open-filled"
-                    : "ant-design:folder-filled"
-                }
-                className="text-blue-400 text-[17px] shrink-0 cursor-pointer"
+              <button
+                type="button"
                 onClick={() => setCollectionExpanded(!collectionExpanded)}
-              />
+                className="text-blue-400 shrink-0 cursor-pointer flex items-center"
+                title={collectionExpanded ? "Recolher" : "Expandir"}
+              >
+                <FolderIcon open={collectionExpanded} />
+              </button>
               {isEditingName ? (
                 <input
                   type="text"
@@ -416,7 +462,13 @@ function SceneOutlinerPanel({
                 </div>
               ) : (
                 <div style={{ height: totalTreeHeight, position: "relative" }}>
-                  <div style={{ transform: `translateY(${paddingTop}px)` }}>
+                  <div
+                    style={{
+                      transform: `translateY(${paddingTop}px)`,
+                      willChange: "transform",
+                      contain: "layout style",
+                    }}
+                  >
                     {visibleRows.map((row) => {
                       if (row.kind === "item") {
                         const isSelected =
@@ -435,7 +487,7 @@ function SceneOutlinerPanel({
                             onClickItem={handleItemClick}
                             onStartEdit={startEditingItem}
                             onCommitEdit={commitItemName}
-                            onCancelEdit={() => setEditingItemId(null)}
+                            onCancelEdit={cancelEditItem}
                             onToggleMainFloor={onToggleMainFloor}
                             onToggleVisibility={onToggleVisibility}
                           />
@@ -464,31 +516,32 @@ function SceneOutlinerPanel({
                             onClickItem={handleItemClick}
                             onStartEditComp={startEditingComp}
                             onCommitComp={commitCompName}
-                            onCancelEditComp={() => setEditingCompKey(null)}
+                            onCancelEditComp={cancelEditComp}
                             onToggleVisibility={onToggleVisibility}
                           />
                         );
                       }
 
                       const node = row.node;
-                      const folderItemIds = node.items.map((it) => it.id);
-                      const isAllSelected =
-                        folderItemIds.length > 0 &&
-                        folderItemIds.every((id) => selectedIdsSet.has(id));
-                      const isAnySelected =
-                        !isAllSelected &&
-                        folderItemIds.some(
-                          (id) => selectedIdsSet.has(id) || id === selectedId
-                        );
-                      const allHidden =
-                        node.items.length > 0 && node.items.every((it) => it.hidden);
+                      const nodeItems = node.items;
+                      let isAllSelected = nodeItems.length > 0;
+                      let isAnySelected = false;
+                      let allHidden = nodeItems.length > 0;
+                      for (let i = 0; i < nodeItems.length; i++) {
+                        const it = nodeItems[i];
+                        const sel = selectedIdsSet.has(it.id) || it.id === selectedId;
+                        if (sel) isAnySelected = true;
+                        else isAllSelected = false;
+                        if (!it.hidden) allHidden = false;
+                      }
+                      if (isAllSelected) isAnySelected = false;
 
                       return (
                         <OutlinerFolderRow
                           key={row.key}
                           node={node}
                           depth={row.depth || 0}
-                          isExpanded={expandedFolders[node.id] !== false}
+                          isExpanded={expandedFolders[node.id] === true}
                           isAllSelected={isAllSelected}
                           isAnySelected={isAnySelected}
                           allHidden={allHidden}
@@ -499,7 +552,7 @@ function SceneOutlinerPanel({
                           onToggleExpand={toggleFolderExpanded}
                           onStartEditFolder={startEditingFolder}
                           onCommitFolder={commitFolderName}
-                          onCancelEditFolder={() => setEditingFolderId(null)}
+                          onCancelEditFolder={cancelEditFolder}
                           onToggleVisibility={toggleFolderVisibility}
                         />
                       );

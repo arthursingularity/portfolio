@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import { getDefaultAddressCode } from "@/domain/warehouse/addressCodes";
 import {
   BATCHED_ITEM_TYPES,
@@ -16,12 +16,9 @@ import WorkstationTableModel from "../models/WorkstationTableModel";
 import HookCrateStackModel from "../models/crates/HookCrateStackModel";
 import UlmaMediumStackModel from "../models/crates/UlmaMediumStackModel";
 import UlmaThinStackModel from "../models/crates/UlmaThinStackModel";
-import ItemBoundingBox from "./gizmos/ItemBoundingBox";
 
 function SceneObjectNode({
   item,
-  isSelected,
-  isHovered: isHoveredProp,
   onPointerOverItem,
   onPointerOutItem,
   onSelect,
@@ -36,22 +33,22 @@ function SceneObjectNode({
   projectName = "33",
   palletItems = undefined,
 }) {
-  const [target, setTarget] = useState(null);
-  const [localHovered, setLocalHovered] = useState(false);
+  const targetRef = useRef(null);
 
   const isBatched = BATCHED_ITEM_TYPES.has(item.type);
   const isHoverBlocked = Boolean(isTransforming) || Boolean(isModalGrab);
 
-  const isHovered = !isHoverBlocked
-    ? isHoveredProp !== undefined
-      ? isHoveredProp
-      : localHovered
-    : false;
-
   const setTargetCallback = useCallback(
     (node) => {
+      targetRef.current = node;
       if (node) {
-        setTarget((prev) => (prev !== node ? node : prev));
+        node.position.set(...item.position);
+        node.rotation.set(...item.rotation);
+        if (item.scale) {
+          node.scale.set(...item.scale);
+        } else {
+          node.scale.set(1, 1, 1);
+        }
         if (targetRegistryRef) {
           targetRegistryRef.current[item.id] = node;
         }
@@ -59,10 +56,12 @@ function SceneObjectNode({
         delete targetRegistryRef.current[item.id];
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [item.id, targetRegistryRef]
   );
 
   useEffect(() => {
+    const target = targetRef.current;
     if (target) {
       target.position.set(...item.position);
       target.rotation.set(...item.rotation);
@@ -72,7 +71,7 @@ function SceneObjectNode({
         target.scale.set(1, 1, 1);
       }
     }
-  }, [item.position, item.rotation, item.scale, target]);
+  }, [item.position, item.rotation, item.scale]);
 
   const defaultAddressCode = getDefaultAddressCode(projectName);
 
@@ -213,7 +212,6 @@ function SceneObjectNode({
               if (!item.props?.markingMode) {
                 e.stopPropagation();
                 onPointerOverItem?.(item.id);
-                setLocalHovered(true);
                 document.body.style.cursor = "pointer";
               }
             }
@@ -223,27 +221,16 @@ function SceneObjectNode({
           ? undefined
           : () => {
               if (isHoverBlocked || justFinishedBoxDragRef?.current) {
-                setLocalHovered(false);
                 return;
               }
               if (!item.props?.markingMode) {
                 onPointerOutItem?.(item.id);
-                setLocalHovered(false);
                 document.body.style.cursor = "default";
               }
             }
       }
     >
       {renderModel()}
-
-      {(isHovered || isSelected) && target && !item.props?.markingMode && (
-        <ItemBoundingBox
-          target={target}
-          item={item}
-          itemProps={item.props}
-          color="#38bdf8"
-        />
-      )}
     </group>
   );
 }

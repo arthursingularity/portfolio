@@ -58,7 +58,7 @@ export default function GroupBoundingBox({
       return;
     }
 
-    refNode.updateMatrixWorld(true);
+    refNode.updateMatrixWorld(false);
     _invRefMatrix.copy(refNode.matrixWorld).invert();
     _groupLocalBox.makeEmpty();
     let itemCount = 0;
@@ -70,7 +70,7 @@ export default function GroupBoundingBox({
 
       computeItemLocalBox(it, node, _itemLocalBox);
       if (!_itemLocalBox.isEmpty()) {
-        node.updateMatrixWorld(true);
+        node.updateMatrixWorld(false);
         _childToRef.copy(node.matrixWorld).premultiply(_invRefMatrix);
         _itemLocalBox.applyMatrix4(_childToRef);
         _groupLocalBox.union(_itemLocalBox);

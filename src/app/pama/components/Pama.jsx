@@ -120,51 +120,6 @@ export default function Pama({ size = 80, className = "", isTyping = false }) {
             opacity: 0.35;
           }
         }
-
-        @keyframes pama-blob-1 {
-          0% {
-            border-radius: 58% 42% 48% 52% / 44% 58% 42% 56%;
-            transform: rotate(0deg) scale(1.08);
-          }
-          50% {
-            border-radius: 44% 56% 58% 42% / 56% 42% 58% 44%;
-            transform: rotate(180deg) scale(1.13);
-          }
-          100% {
-            border-radius: 58% 42% 48% 52% / 44% 58% 42% 56%;
-            transform: rotate(360deg) scale(1.08);
-          }
-        }
-
-        @keyframes pama-blob-2 {
-          0% {
-            border-radius: 45% 55% 60% 40% / 56% 44% 56% 44%;
-            transform: rotate(360deg) scale(1.11);
-          }
-          50% {
-            border-radius: 60% 40% 45% 55% / 42% 58% 44% 56%;
-            transform: rotate(180deg) scale(1.06);
-          }
-          100% {
-            border-radius: 45% 55% 60% 40% / 56% 44% 56% 44%;
-            transform: rotate(0deg) scale(1.11);
-          }
-        }
-
-        @keyframes pama-blob-3 {
-          0% {
-            border-radius: 52% 48% 42% 58% / 60% 48% 52% 40%;
-            transform: rotate(45deg) scale(1.07);
-          }
-          50% {
-            border-radius: 40% 60% 54% 46% / 46% 56% 44% 54%;
-            transform: rotate(225deg) scale(1.14);
-          }
-          100% {
-            border-radius: 52% 48% 42% 58% / 60% 48% 52% 40%;
-            transform: rotate(405deg) scale(1.07);
-          }
-        }
       `}</style>
 
             <div
@@ -180,14 +135,7 @@ export default function Pama({ size = 80, className = "", isTyping = false }) {
                         className={`absolute inset-0 transition-transform duration-500 ease-in-out ${isTyping ? "scale-100 rotate-0" : "scale-[0.68] -rotate-45"
                             }`}
                     >
-                        <div
-                            style={
-                                wavesActive
-                                    ? { animation: "pama-blob-1 7s linear infinite" }
-                                    : undefined
-                            }
-                            className="h-full w-full rounded-[46%] bg-[#FF6600]"
-                        />
+                        <div className="h-full w-full rounded-[46%] bg-[#FF6600]" />
                     </div>
 
                     {/* Onda 2 */}
@@ -195,14 +143,7 @@ export default function Pama({ size = 80, className = "", isTyping = false }) {
                         className={`absolute inset-0 transition-transform duration-500 ease-in-out ${isTyping ? "scale-100 rotate-0" : "scale-[0.68] rotate-45"
                             }`}
                     >
-                        <div
-                            style={
-                                wavesActive
-                                    ? { animation: "pama-blob-2 9.5s linear infinite" }
-                                    : undefined
-                            }
-                            className="h-full w-full rounded-[46%] bg-[#FF6600]"
-                        />
+                        <div className="h-full w-full rounded-[46%] bg-[#FF6600]" />
                     </div>
 
                     {/* Onda 3 */}
@@ -210,20 +151,12 @@ export default function Pama({ size = 80, className = "", isTyping = false }) {
                         className={`absolute inset-0 transition-transform duration-500 ease-in-out ${isTyping ? "scale-100 rotate-0" : "scale-[0.68] -rotate-30"
                             }`}
                     >
-                        <div
-                            style={
-                                wavesActive
-                                    ? { animation: "pama-blob-3 11.5s linear infinite" }
-                                    : undefined
-                            }
-                            className="h-full w-full rounded-[46%] bg-[#FF6600]"
-                        />
+                        <div className="h-full w-full rounded-[46%] bg-[#FF6600]" />
                     </div>
 
                     {/* Corpo base (fica por cima das ondas para escondê-las ao recolher) */}
                     <div
-                        className={`absolute inset-0 bg-[#FF6600] transition-all duration-500 ease-in-out ${isTyping ? "rounded-[32%]" : "rounded-[25%]"
-                            }`}
+                        className={`absolute inset-0 bg-[#FF6600] transition-all duration-500 ease-in-out rounded-[25%]`}
                     />
                 </div>
 

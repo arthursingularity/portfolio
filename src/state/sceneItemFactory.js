@@ -191,10 +191,54 @@ export function createSceneItem({ type, items, spawnPos, projectName }) {
         paintedCells: {},
       };
       break;
-    case "forklift":
-      newItem.name = "Empilhadeira";
-      newItem.props = {};
+    case "electric_forklift":
+    case "forklift": {
+      const count =
+        items.filter(
+          (it) => it.type === "electric_forklift" || it.type === "forklift"
+        ).length + 1;
+      newItem.name = count === 1 ? "Electric Forklift" : `Electric Forklift ${count}`;
+      newItem.props = {
+        bodyColor: "#f2b705",
+        forkElevation: 0,
+        platformDeployed: true,
+        sideArmsDeployed: true,
+      };
       break;
+    }
+    case "counterbalance_forklift": {
+      const count =
+        items.filter((it) => it.type === "counterbalance_forklift").length + 1;
+      newItem.name =
+        count === 1
+          ? "Empilhadeira Contrabalançada"
+          : `Empilhadeira Contrabalançada ${count}`;
+      newItem.props = {
+        bodyColor: "#f0aa1e",
+        forkElevation: 0,
+      };
+      break;
+    }
+    case "girafa_azul": {
+      const count = items.filter((it) => it.type === "girafa_azul").length + 1;
+      newItem.name = count === 1 ? "Girafa Azul" : `Girafa Azul ${count}`;
+      newItem.props = {
+        bodyColor: "#0088e0",
+        platformElevation: 0,
+      };
+      break;
+    }
+    case "electric_charger": {
+      const count =
+        items.filter((it) => it.type === "electric_charger").length + 1;
+      newItem.name =
+        count === 1 ? "Carregador Elétrico" : `Carregador Elétrico ${count}`;
+      newItem.props = {
+        bodyColor: "#f4ae00",
+        showStand: true,
+      };
+      break;
+    }
     case "column":
       newItem.name = "Coluna Estrutural";
       newItem.props = { height: 4.5, size: 0.5 };

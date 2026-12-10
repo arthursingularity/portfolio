@@ -3,9 +3,13 @@
 import React from "react";
 import { Icon } from "@iconify/react";
 import BoxRailPropertiesEditor from "./editors/BoxRailPropertiesEditor";
+import CounterbalanceForkliftPropertiesEditor from "./editors/CounterbalanceForkliftPropertiesEditor";
 import CubePropertiesEditor from "./editors/CubePropertiesEditor";
 import DrawerShelfPropertiesEditor from "./editors/DrawerShelfPropertiesEditor";
+import ElectricChargerPropertiesEditor from "./editors/ElectricChargerPropertiesEditor";
+import ElectricForkliftPropertiesEditor from "./editors/ElectricForkliftPropertiesEditor";
 import FloorPropertiesEditor from "./editors/FloorPropertiesEditor";
+import GirafaAzulPropertiesEditor from "./editors/GirafaAzulPropertiesEditor";
 import JoinedModelPropertiesEditor from "./editors/JoinedModelPropertiesEditor";
 import MetalBarPropertiesEditor from "./editors/MetalBarPropertiesEditor";
 import PalletPropertiesEditor from "./editors/PalletPropertiesEditor";
@@ -23,6 +27,11 @@ const TYPE_LABELS = {
   bar: "Barra Metálica",
   cube: "Cubo",
   table: "Mesa",
+  electric_forklift: "Electric Forklift",
+  forklift: "Electric Forklift",
+  counterbalance_forklift: "Empilhadeira Contrabalançada",
+  girafa_azul: "Girafa Azul",
+  electric_charger: "Carregador Elétrico",
   joined: "Modelo Unido",
 };
 
@@ -115,6 +124,35 @@ export default function PropertiesPanel({
         return <CubePropertiesEditor item={item} onUpdateProps={onUpdateProps} />;
       case "table":
         return <TablePropertiesEditor item={item} onUpdateProps={onUpdateProps} />;
+      case "electric_forklift":
+      case "forklift":
+        return (
+          <ElectricForkliftPropertiesEditor
+            item={item}
+            onUpdateProps={onUpdateProps}
+          />
+        );
+      case "counterbalance_forklift":
+        return (
+          <CounterbalanceForkliftPropertiesEditor
+            item={item}
+            onUpdateProps={onUpdateProps}
+          />
+        );
+      case "girafa_azul":
+        return (
+          <GirafaAzulPropertiesEditor
+            item={item}
+            onUpdateProps={onUpdateProps}
+          />
+        );
+      case "electric_charger":
+        return (
+          <ElectricChargerPropertiesEditor
+            item={item}
+            onUpdateProps={onUpdateProps}
+          />
+        );
       case "joined":
         return (
           <JoinedModelPropertiesEditor

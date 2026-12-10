@@ -1593,6 +1593,11 @@ export function computeSeparatedItems(target) {
     cube: "Cubo",
     table: "Mesa",
     floor: "Piso",
+    electric_forklift: "Electric Forklift",
+    forklift: "Electric Forklift",
+    counterbalance_forklift: "Empilhadeira Contrabalançada",
+    girafa_azul: "Girafa Azul",
+    electric_charger: "Carregador Elétrico",
   };
 
   const timestamp = Date.now();

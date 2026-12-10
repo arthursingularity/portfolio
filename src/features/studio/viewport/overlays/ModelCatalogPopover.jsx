@@ -12,6 +12,22 @@ const CATALOG_ITEMS = [
   { type: "cube", name: "Cubo", icon: "lucide:box" },
   { type: "table", name: "Mesa", icon: "mdi:desk" },
   { type: "rack", name: "Porta-Paletes", icon: "lucide:layers" },
+  { type: "electric_forklift", name: "Empilhadeira Elétrica", icon: "mdi:forklift" },
+  {
+    type: "counterbalance_forklift",
+    name: "Empilhadeira Contrabalançada",
+    icon: "mdi:forklift",
+  },
+  {
+    type: "girafa_azul",
+    name: "Girafa Azul",
+    icon: "mdi:boom-gate-up",
+  },
+  {
+    type: "electric_charger",
+    name: "Carregador Elétrico",
+    icon: "mdi:battery-charging",
+  },
 ];
 
 /**
@@ -53,7 +69,7 @@ export default function ModelCatalogPopover({
 
   return (
     <div ref={menuRef} className="absolute left-[44px] -top-[2px] z-50 !m-0">
-      <div className="w-[160px] bg-[#1e1e21] border border-white/[0.08] rounded-lg p-1.5 flex flex-col gap-0.5 backdrop-blur-md shadow-2xl">
+      <div className="w-[220px] bg-[#1e1e21] border border-white/[0.08] rounded-lg p-1.5 flex flex-col gap-0.5 backdrop-blur-md shadow-2xl">
         <div className="flex items-center justify-between px-2 pl-1.5 py-1 text-[11px] font-semibold text-white/50 border-b border-white/[0.06] mb-0.5">
           <span>Adicionar Modelo</span>
         </div>

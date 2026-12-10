@@ -6,7 +6,11 @@ import {
   BATCHED_ITEM_TYPES,
   isAddressItemType,
 } from "@/domain/warehouse/modelCapabilities";
+import CounterbalanceForkliftModel from "../models/CounterbalanceForkliftModel";
 import CubeModel from "../models/CubeModel";
+import ElectricChargerModel from "../models/ElectricChargerModel";
+import ElectricForkliftModel from "../models/ElectricForkliftModel";
+import GirafaAzulModel from "../models/GirafaAzulModel";
 import JoinedCompositeModel from "../models/JoinedCompositeModel";
 import MetalBarModel from "../models/MetalBarModel";
 import PalletRackModel from "../models/PalletRackModel";
@@ -129,6 +133,15 @@ function SceneObjectNode({
         return <CubeModel {...item.props} />;
       case "table":
         return <WorkstationTableModel {...item.props} />;
+      case "electric_forklift":
+      case "forklift":
+        return <ElectricForkliftModel {...item.props} />;
+      case "counterbalance_forklift":
+        return <CounterbalanceForkliftModel {...item.props} />;
+      case "girafa_azul":
+        return <GirafaAzulModel {...item.props} />;
+      case "electric_charger":
+        return <ElectricChargerModel {...item.props} />;
       case "rack":
         return (
           <PalletRackModel

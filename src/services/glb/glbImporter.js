@@ -13,6 +13,37 @@ function inferModelTypeFromName(name) {
   if (lower.includes("wall") || lower.includes("parede")) return "wall";
   if (lower.includes("table") || lower.includes("mesa")) return "table";
   if (
+    lower.includes("electric_charger") ||
+    lower.includes("carregador") ||
+    lower.includes("carregaro") ||
+    lower.includes("charger")
+  ) {
+    return "electric_charger";
+  }
+  if (
+    lower.includes("girafa_azul") ||
+    lower.includes("girafa azul") ||
+    lower.includes("scissor") ||
+    lower.includes("tesoura")
+  ) {
+    return "girafa_azul";
+  }
+  if (
+    lower.includes("counterbalance_forklift") ||
+    lower.includes("counterbalance") ||
+    lower.includes("contrabalan")
+  ) {
+    return "counterbalance_forklift";
+  }
+  if (
+    lower.includes("electric_forklift") ||
+    lower.includes("electric forklift") ||
+    lower.includes("forklift") ||
+    lower.includes("empilhadeira")
+  ) {
+    return "electric_forklift";
+  }
+  if (
     lower.includes("rack") ||
     lower.includes("porta-paletes") ||
     lower.includes("porta paletes")

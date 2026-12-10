@@ -1,7 +1,11 @@
 "use client";
 
 import React from "react";
+import CounterbalanceForkliftModel from "./CounterbalanceForkliftModel";
 import CubeModel from "./CubeModel";
+import ElectricChargerModel from "./ElectricChargerModel";
+import ElectricForkliftModel from "./ElectricForkliftModel";
+import GirafaAzulModel from "./GirafaAzulModel";
 import MetalBarModel from "./MetalBarModel";
 import WallModel from "./WallModel";
 import WarehouseFloorModel from "./WarehouseFloorModel";
@@ -27,6 +31,16 @@ function JoinedCompositeModel({ parts = [] }) {
             {part.type === "bar" && <MetalBarModel {...part.props} />}
             {part.type === "cube" && <CubeModel {...part.props} />}
             {part.type === "table" && <WorkstationTableModel {...part.props} />}
+            {(part.type === "electric_forklift" || part.type === "forklift") && (
+              <ElectricForkliftModel {...part.props} />
+            )}
+            {part.type === "counterbalance_forklift" && (
+              <CounterbalanceForkliftModel {...part.props} />
+            )}
+            {part.type === "girafa_azul" && <GirafaAzulModel {...part.props} />}
+            {part.type === "electric_charger" && (
+              <ElectricChargerModel {...part.props} />
+            )}
             {part.type === "floor" && <WarehouseFloorModel {...part.props} />}
             {part.type === "joined" && <JoinedCompositeModel {...part.props} />}
           </group>

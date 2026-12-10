@@ -9,6 +9,13 @@ import { BOX_RAIL_METRICS } from "@/domain/warehouse/crateLayouts";
 import { DRAWER_G_CONFIG } from "@/domain/warehouse/drawerShelfConfig";
 import { computePalletLocalExtents } from "@/domain/warehouse/palletMetrics";
 import { computeRackLayout } from "@/domain/warehouse/rackLayout";
+import { COMPRIMENTO_GARFO as COUNTERBALANCE_FORK_LENGTH } from "@/features/studio/models/CounterbalanceForkliftModel";
+import { ALTURA_CARREGADOR } from "@/features/studio/models/ElectricChargerModel";
+import { COMPRIMENTO_GARFO } from "@/features/studio/models/ElectricForkliftModel";
+import { COUNTERBALANCE_FORKLIFT_DIMENSIONS } from "@/three/geometries/counterbalanceForkliftGeometries";
+import { ELECTRIC_CHARGER_DIMENSIONS } from "@/three/geometries/electricChargerGeometries";
+import { ELECTRIC_FORKLIFT_DIMENSIONS } from "@/three/geometries/electricForkliftGeometries";
+import { GIRAFA_AZUL_DIMENSIONS } from "@/three/geometries/girafaAzulGeometries";
 
 const _scratchMat = new THREE.Matrix4();
 const _scratchInv = new THREE.Matrix4();
@@ -179,6 +186,54 @@ export function computeItemLocalBox(item, node = null, outBox = new THREE.Box3()
         const layout = computeRackLayout(props);
         outBox.min.set(-layout.totalWidth / 2, 0, -layout.depth / 2);
         outBox.max.set(layout.totalWidth / 2, layout.totalHeight, layout.depth / 2);
+        return outBox;
+      }
+
+      case "electric_forklift":
+      case "forklift": {
+        const { halfWidth, halfLength, height, zChassisRear, zMastFront } =
+          ELECTRIC_FORKLIFT_DIMENSIONS;
+        const safeLift = Math.max(0, Math.min(2.2, Number(props.forkElevation) || 0));
+        const innerMastLift = Math.max(0, safeLift - 1.05);
+        const platformDeployed = props.platformDeployed !== false;
+        const sideArmsDeployed = props.sideArmsDeployed !== false;
+        const minZ = platformDeployed || sideArmsDeployed ? -halfLength : zChassisRear - 0.04;
+        const maxZ = zMastFront + Math.max(0.5, Number(COMPRIMENTO_GARFO) || 1);
+        const maxY = Math.max(height, 2.415 + innerMastLift);
+        outBox.min.set(-halfWidth, 0, minZ);
+        outBox.max.set(halfWidth, maxY, maxZ);
+        return outBox;
+      }
+
+      case "counterbalance_forklift": {
+        const { halfWidth, height, zCounterweightRear, zForkHeelFront, mastTopHeight } =
+          COUNTERBALANCE_FORKLIFT_DIMENSIONS;
+        const safeLift = Math.max(0, Math.min(3.3, Number(props.forkElevation) || 0));
+        const innerMastLift = Math.max(0, safeLift * 0.5);
+        const maxZ =
+          zForkHeelFront + Math.max(0.6, Number(COUNTERBALANCE_FORK_LENGTH) || 1.155);
+        const maxY = Math.max(height, mastTopHeight + innerMastLift);
+        outBox.min.set(-halfWidth, 0, zCounterweightRear);
+        outBox.max.set(halfWidth, maxY, maxZ);
+        return outBox;
+      }
+
+      case "girafa_azul": {
+        const { halfWidth, halfLength, height } = GIRAFA_AZUL_DIMENSIONS;
+        const safeLift = Math.max(0, Math.min(6.0, Number(props.platformElevation) || 0));
+        outBox.min.set(-halfWidth, 0, -halfLength);
+        outBox.max.set(halfWidth, height + safeLift, halfLength);
+        return outBox;
+      }
+
+      case "electric_charger": {
+        const { halfWidth, halfLength, height, standHeight } =
+          ELECTRIC_CHARGER_DIMENSIONS;
+        const showStand = props.showStand !== false;
+        const extraHeight = (Math.max(0.4, Number(ALTURA_CARREGADOR) || 1) - 1) * 0.37;
+        const baseMaxY = showStand ? height : height - standHeight;
+        outBox.min.set(-halfWidth, 0, -halfLength);
+        outBox.max.set(halfWidth, baseMaxY + extraHeight, halfLength);
         return outBox;
       }
 

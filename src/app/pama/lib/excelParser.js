@@ -5,6 +5,7 @@ export const EXCEL_COLUMNS = [
   "DESCRICAO",
   "CLASSE",
   "SUBCLASSE",
+  "FERRAMENTA",
   "SALDO_ATUAL",
   "DIAS_ATUAL",
   "SALDO_POST",
@@ -27,6 +28,7 @@ const HEADER_ALIASES = {
   CLASSE: "CLASSE",
   SUBCLASSE: "SUBCLASSE",
   SUB_CLASSE: "SUBCLASSE",
+  FERRAMENTA: "FERRAMENTA",
   SALDO_ATUAL: "SALDO_ATUAL",
   DIAS_ATUAL: "DIAS_ATUAL",
   SALDO_POST: "SALDO_POST",
@@ -222,6 +224,8 @@ export function parseWorkbookSheet(workbook, sheetName) {
       getCellText(sheet, r, colMap.CLASSE, row[colMap.CLASSE]) || "-";
     const subclasse =
       getCellText(sheet, r, colMap.SUBCLASSE, row[colMap.SUBCLASSE]) || "-";
+    const ferramenta =
+      getCellText(sheet, r, colMap.FERRAMENTA, row[colMap.FERRAMENTA]) || "-";
     const prioridade =
       getCellText(sheet, r, colMap.PRIORIDADE, row[colMap.PRIORIDADE]) || "-";
 
@@ -307,6 +311,7 @@ export function parseWorkbookSheet(workbook, sheetName) {
       descricao,
       classe,
       subclasse,
+      ferramenta,
       saldoAtual,
       diasAtual,
       saldoPost,

@@ -33,7 +33,7 @@ Toda a lógica de cálculo, critérios de priorização, restrições e regras d
 
 ## 2. DADOS DE ENTRADA E REGRAS NUCLEARES DE CÁLCULO
 - Entrada via planilha Excel (.xlsx) contendo as seguintes colunas para cada produto do grupo:
-  PRODUTO, DESCRICAO, CLASSE, SUBCLASSE, SALDO_ATUAL, DIAS_ATUAL, SALDO_POST, DIAS_POST, SALDO_POST_2, DIAS_POST_2, CONSUMO_DIARIO, EST_MAX, CONSUMO_MP, DEMANDA, PRIORIDADE e SALDO_MP.
+  PRODUTO, DESCRICAO, CLASSE, SUBCLASSE, FERRAMENTA, SALDO_ATUAL, DIAS_ATUAL, SALDO_POST, DIAS_POST, SALDO_POST_2, DIAS_POST_2, CONSUMO_DIARIO, EST_MAX, CONSUMO_MP, DEMANDA, PRIORIDADE, SALDO_MP e CLASSE_MP.
 - SALDO_MP representa a quantidade total disponível de matéria-prima (Q, em Kg) para o grupo.
 - CONSUMO_MP representa o consumo de matéria-prima (Kg por unidade produzida) de cada produto.
 - Objetivo principal: equalizar os "Dias final" de todos os produtos elegíveis para que fiquem iguais (ou o mais próximo possível), usando até o limite de SALDO_MP (Q).
@@ -271,6 +271,7 @@ function validateAndNormalizePayload(body) {
     const descricao = String(p.descricao ?? p.descricaoProduto ?? "").trim();
     const classe = String(p.classe ?? "").trim() || "-";
     const subclasse = String(p.subclasse ?? "").trim() || "-";
+    const ferramenta = String(p.ferramenta ?? "").trim() || "-";
     const saldoAtual = toNonNegNumber(p.saldoAtual ?? p.saldo, NaN);
     const saldoPost = toNonNegNumber(p.saldoPost ?? p.saldoPosterior, 0);
     const saldoPost2 = toNonNegNumber(p.saldoPost2, 0);
@@ -279,6 +280,7 @@ function validateAndNormalizePayload(body) {
     const consumoMp = Number(p.consumoMp ?? p.consumoBobina);
     const demanda = toNonNegNumber(p.demanda, 0);
     const prioridade = String(p.prioridade ?? "-").trim() || "-";
+    const classeMp = String(p.classeMp ?? "-").trim() || "-";
     const rawRowSaldoMp = Number(p.saldoMp);
     const saldoMp =
       Number.isFinite(rawRowSaldoMp) && rawRowSaldoMp >= 0
@@ -329,6 +331,7 @@ function validateAndNormalizePayload(body) {
       descricao,
       classe,
       subclasse,
+      ferramenta,
       saldoAtual,
       diasAtual,
       saldoPost,
@@ -341,6 +344,7 @@ function validateAndNormalizePayload(body) {
       demanda,
       prioridade,
       saldoMp,
+      classeMp
     });
   }
 
@@ -354,7 +358,7 @@ function buildEqualizationPrompt({ saldoMpDisponivel, produtos }) {
   const linhasProdutos = produtos
     .map(
       (p, idx) =>
-        `${idx + 1}) PRODUTO: ${p.produto} | DESCRICAO: ${p.descricao} | CLASSE: ${p.classe} | SUBCLASSE: ${p.subclasse} | SALDO_ATUAL: ${p.saldoAtual} | DIAS_ATUAL: ${p.diasAtual} | SALDO_POST: ${p.saldoPost} | DIAS_POST: ${p.diasPost} | SALDO_POST_2: ${p.saldoPost2} | DIAS_POST_2: ${p.diasPost2} | CONSUMO_DIARIO: ${p.consumoDiario} | EST_MAX: ${p.estMax} | CONSUMO_MP: ${p.consumoMp} | DEMANDA: ${p.demanda} | PRIORIDADE: ${p.prioridade} | SALDO_MP: ${p.saldoMp}`
+        `${idx + 1}) PRODUTO: ${p.produto} | DESCRICAO: ${p.descricao} | CLASSE: ${p.classe} | SUBCLASSE: ${p.subclasse} | FERRAMENTA: ${p.ferramenta} | SALDO_ATUAL: ${p.saldoAtual} | DIAS_ATUAL: ${p.diasAtual} | SALDO_POST: ${p.saldoPost} | DIAS_POST: ${p.diasPost} | SALDO_POST_2: ${p.saldoPost2} | DIAS_POST_2: ${p.diasPost2} | CONSUMO_DIARIO: ${p.consumoDiario} | EST_MAX: ${p.estMax} | CONSUMO_MP: ${p.consumoMp} | DEMANDA: ${p.demanda} | PRIORIDADE: ${p.prioridade} | SALDO_MP: ${p.saldoMp} | CLASSE_MP: ${p.classeMp}`
     )
     .join("\n");
 
@@ -530,6 +534,7 @@ function reconcileAiEqualization(
         descricao: pickStr(match?.descricao ?? match?.descricaoProduto, prod.descricao),
         classe: pickStr(match?.classe, prod.classe),
         subclasse: pickStr(match?.subclasse, prod.subclasse),
+        ferramenta: pickStr(match?.ferramenta, prod.ferramenta),
         saldoAtual: pickNum(match?.saldoAtual, prod.saldoAtual),
         diasAtual: pickNum(match?.diasAtual, prod.diasAtual),
         saldoPost: pickNum(match?.saldoPost, prod.saldoPost),
@@ -542,6 +547,7 @@ function reconcileAiEqualization(
         demanda: pickNum(match?.demanda, prod.demanda),
         prioridade: pickStr(match?.prioridade, prod.prioridade),
         saldoMp: pickNum(match?.saldoMp, prod.saldoMp),
+        classeMp: pickStr(match?.classeMp, prod.classeMp),
         qtdProduzir,
         mpAlocada,
         diasFinal,

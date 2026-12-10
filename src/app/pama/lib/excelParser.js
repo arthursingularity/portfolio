@@ -5,6 +5,7 @@ export const EXCEL_COLUMNS = [
   "DESCRICAO",
   "CLASSE",
   "SUBCLASSE",
+  "FERRAMENTA",
   "SALDO_ATUAL",
   "DIAS_ATUAL",
   "SALDO_POST",
@@ -15,8 +16,11 @@ export const EXCEL_COLUMNS = [
   "EST_MAX",
   "CONSUMO_MP",
   "DEMANDA",
-  "PRIORIDADE"
+  "PRIORIDADE",
+  "CLASSE_MP"
 ];
+
+const OPTIONAL_COLUMNS = new Set(["CLASSE_MP"]);
 
 const HEADER_ALIASES = {
   PRODUTO: "PRODUTO",
@@ -27,6 +31,7 @@ const HEADER_ALIASES = {
   CLASSE: "CLASSE",
   SUBCLASSE: "SUBCLASSE",
   SUB_CLASSE: "SUBCLASSE",
+  FERRAMENTA: "FERRAMENTA",
   SALDO_ATUAL: "SALDO_ATUAL",
   DIAS_ATUAL: "DIAS_ATUAL",
   SALDO_POST: "SALDO_POST",
@@ -42,6 +47,7 @@ const HEADER_ALIASES = {
   DEMANDA: "DEMANDA",
   PRIORIDADE: "PRIORIDADE",
   SALDO_MP: "SALDO_MP",
+  CLASSE_MP: "CLASSE_MP",
 };
 
 function normalizeHeader(value) {
@@ -189,7 +195,9 @@ export function parseWorkbookSheet(workbook, sheetName) {
     );
   }
 
-  const missingColumns = EXCEL_COLUMNS.filter((col) => colMap[col] === undefined);
+  const missingColumns = EXCEL_COLUMNS.filter(
+    (col) => !OPTIONAL_COLUMNS.has(col) && colMap[col] === undefined
+  );
   if (missingColumns.length > 0) {
     throw new Error(
       `Colunas ausentes na planilha: ${missingColumns.join(", ")}.`
@@ -205,7 +213,9 @@ export function parseWorkbookSheet(workbook, sheetName) {
     if (!Array.isArray(row)) continue;
 
     const isEmptyRow = EXCEL_COLUMNS.every((col) => {
-      const val = row[colMap[col]];
+      const idx = colMap[col];
+      if (idx === undefined) return true;
+      const val = row[idx];
       return val === "" || val === null || val === undefined;
     });
     if (isEmptyRow) continue;
@@ -222,8 +232,14 @@ export function parseWorkbookSheet(workbook, sheetName) {
       getCellText(sheet, r, colMap.CLASSE, row[colMap.CLASSE]) || "-";
     const subclasse =
       getCellText(sheet, r, colMap.SUBCLASSE, row[colMap.SUBCLASSE]) || "-";
+    const ferramenta =
+      getCellText(sheet, r, colMap.FERRAMENTA, row[colMap.FERRAMENTA]) || "-";
     const prioridade =
       getCellText(sheet, r, colMap.PRIORIDADE, row[colMap.PRIORIDADE]) || "-";
+    const classeMp =
+      colMap.CLASSE_MP !== undefined
+        ? getCellText(sheet, r, colMap.CLASSE_MP, row[colMap.CLASSE_MP]) || "-"
+        : "-";
 
     const parseCol = (colName, fallback = NaN) => {
       const rawVal = row[colMap[colName]];
@@ -307,6 +323,7 @@ export function parseWorkbookSheet(workbook, sheetName) {
       descricao,
       classe,
       subclasse,
+      ferramenta,
       saldoAtual,
       diasAtual,
       saldoPost,
@@ -319,6 +336,7 @@ export function parseWorkbookSheet(workbook, sheetName) {
       demanda,
       prioridade,
       saldoMp: Number.isFinite(saldoMp) && saldoMp >= 0 ? saldoMp : null,
+      classeMp
     });
   }
 

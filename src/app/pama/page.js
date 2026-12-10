@@ -272,6 +272,7 @@ export default function Page() {
           descricao: r.descricao,
           classe: r.classe,
           subclasse: r.subclasse,
+          ferramenta: r.ferramenta,
           saldoAtual: r.saldoAtual,
           diasAtual: r.diasAtual,
           saldoPost: r.saldoPost,
@@ -284,6 +285,7 @@ export default function Page() {
           demanda: r.demanda,
           prioridade: r.prioridade,
           saldoMp: r.saldoMp,
+          classeMp: r.classeMp
         })),
       };
 
@@ -502,6 +504,9 @@ export default function Page() {
               <td className="whitespace-nowrap px-3 py-2 text-[#a1a1aa]">
                 {row.subclasse}
               </td>
+              <td className="whitespace-nowrap px-3 py-2 text-[#a1a1aa]">
+                {row.ferramenta}
+              </td>
               <td className="whitespace-nowrap px-3 py-2 text-right text-[#fafafa] tabular-nums">
                 {fmtFlexNum(row.saldoAtual)}
               </td>
@@ -534,6 +539,9 @@ export default function Page() {
               </td>
               <td className="whitespace-nowrap px-3 py-2 text-[#a1a1aa]">
                 {row.prioridade}
+              </td>
+              <td className="whitespace-nowrap px-3 py-2 text-[#a1a1aa]">
+                {row.classeMp}
               </td>
             </tr>
           ))}

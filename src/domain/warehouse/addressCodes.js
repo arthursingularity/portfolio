@@ -30,6 +30,15 @@ export function isPalletDynamicAddress(props = {}) {
   return !isFixed;
 }
 
+/**
+ * Retorna true quando a Caixa Plástica (Trilho) está configurada como
+ * endereço Dinâmico ('D'), condição em que suas caixas devem ficar invisíveis.
+ */
+export function isBoxRailDynamicAddress(props = {}) {
+  const normalized = String(props?.addressType || "").trim().toLowerCase();
+  return normalized === "d" || normalized === "dinamico";
+}
+
 export function getDefaultAddressCode(projectName) {
   return `${getProjectAddressPrefix(projectName)}A01N1`;
 }

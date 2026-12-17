@@ -18,6 +18,7 @@ import {
   resolveSeedBase,
 } from "./deterministicColor";
 import { PALLET_HEIGHT } from "./palletMetrics";
+import { isBoxRailDynamicAddress } from "./addressCodes";
 
 export const BOX_RAIL_METRICS = {
   railH: 0.07,
@@ -42,7 +43,8 @@ export function getBoxRailLayoutData(props = {}, meta = {}) {
   const connectedRight = Boolean(props.connectedRight);
 
   const baseY = hasRail ? BOX_RAIL_METRICS.railH : 0;
-  const targetCount = props.maxHeight ?? props.count ?? 6;
+  const hideBoxes = isBoxRailDynamicAddress(props);
+  const targetCount = hideBoxes ? 0 : (props.maxHeight ?? props.count ?? 6);
   const safeCount = Math.min(6, Math.max(0, targetCount));
 
   const seedBase = resolveSeedBase({

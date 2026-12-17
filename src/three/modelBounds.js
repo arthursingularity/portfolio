@@ -1,5 +1,8 @@
 import { BOX_RAIL_METRICS, getBoxRailColumnCount } from "@/domain/warehouse/crateLayouts";
-import { isPalletDynamicAddress } from "@/domain/warehouse/addressCodes";
+import {
+  isBoxRailDynamicAddress,
+  isPalletDynamicAddress,
+} from "@/domain/warehouse/addressCodes";
 import * as THREE from "three";
 import {
   CAIXA_ALTURA,
@@ -99,7 +102,8 @@ export function computeItemLocalBox(item, node = null, outBox = new THREE.Box3()
         const hasRail = Boolean(props.rail || props.trilho);
         const hasVaral = Boolean(hasRail && (props.varal || props.showVaral));
         const isDoubleRail = Boolean(props.doubleRail || props.trilhoDuplo);
-        const targetCount = props.maxHeight ?? props.count ?? 6;
+        const hideBoxes = isBoxRailDynamicAddress(props);
+        const targetCount = hideBoxes ? 0 : (props.maxHeight ?? props.count ?? 6);
         const safeCount = Math.min(6, Math.max(0, targetCount));
         const columnCount = getBoxRailColumnCount(props);
         const colStep = crateW + GAP_Y;

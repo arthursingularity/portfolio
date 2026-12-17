@@ -383,6 +383,31 @@ export function useSectorStudioStore(projectName = "33") {
       }
 
       setItems((prev) => {
+        const currentTarget = prev.find((it) => it.id === id) || target;
+        const targetRackId =
+          currentTarget?.type === "rack"
+            ? currentTarget.id
+            : currentTarget?.type === "pallet"
+              ? currentTarget.rackId || currentTarget.props?.rackId
+              : null;
+
+        const rawTargetRackLevel =
+          currentTarget?.type === "pallet" &&
+          (currentTarget.props?.rackLevel ?? currentTarget.rackLevel) !== undefined
+            ? parseInt(currentTarget.props?.rackLevel ?? currentTarget.rackLevel, 10)
+            : NaN;
+        const targetRackLevel = Number.isNaN(rawTargetRackLevel)
+          ? null
+          : rawTargetRackLevel;
+
+        const shouldSyncRackLevelBoxCount =
+          currentTarget?.type === "pallet" &&
+          Boolean(targetRackId) &&
+          targetRackLevel !== null &&
+          "boxCount" in propUpdates &&
+          (!("boxType" in propUpdates) ||
+            Number(propUpdates.boxCount) !== Number(currentTarget.props?.boxCount ?? 0));
+
         let next = prev.map((item) => {
           if (connectedBoxIds && connectedBoxIds.has(item.id)) {
             const conns = connectionMap?.get(item.id) || {};
@@ -413,42 +438,39 @@ export function useSectorStudioStore(projectName = "33") {
               props: nextProps,
             };
           }
+          if (
+            shouldSyncRackLevelBoxCount &&
+            item.type === "pallet" &&
+            (item.rackId || item.props?.rackId) === targetRackId &&
+            parseInt(item.props?.rackLevel ?? item.rackLevel, 10) === targetRackLevel
+          ) {
+            const syncedBoxCount = clampPalletBoxCount(
+              item.props?.boxType || "plastica",
+              propUpdates.boxCount
+            );
+            const nextProps = {
+              ...item.props,
+              boxCount: syncedBoxCount,
+            };
+            return {
+              ...item,
+              name: resolvePalletName(nextProps),
+              props: nextProps,
+            };
+          }
           return item;
         });
 
-        const targetRackId =
-        target?.type === "rack"
-          ? target.id
-          : target?.type === "pallet"
-            ? target.rackId || target.props?.rackId
-            : null;
-
-      const rawTargetRackLevel =
-        target?.type === "pallet" && target?.props?.rackLevel !== undefined
-          ? parseInt(target.props.rackLevel, 10)
-          : NaN;
-      const targetRackLevel = Number.isNaN(rawTargetRackLevel)
-        ? null
-        : rawTargetRackLevel;
-
-      const shouldSyncRackLevelBoxCount =
-        target?.type === "pallet" &&
-        Boolean(targetRackId) &&
-        targetRackLevel !== null &&
-        "boxCount" in propUpdates &&
-        (!("boxType" in propUpdates) ||
-          Number(propUpdates.boxCount) !== Number(target.props?.boxCount ?? 0));
-
         if (targetRackId) {
           const rackChanged =
-            target?.type === "rack" &&
+            currentTarget?.type === "rack" &&
             ("levels" in propUpdates ||
               "quantity" in propUpdates ||
               "palletsPerLevel" in propUpdates ||
               "depth" in propUpdates ||
               "forkClearance" in propUpdates);
           const palletHeightChanged =
-            target?.type === "pallet" &&
+            currentTarget?.type === "pallet" &&
             ("boxCount" in propUpdates ||
               "boxType" in propUpdates ||
               "orientacao" in propUpdates);

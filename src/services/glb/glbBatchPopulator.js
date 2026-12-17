@@ -1,5 +1,6 @@
 "use client";
 
+import { isPalletDynamicAddress } from "@/domain/warehouse/addressCodes";
 import * as THREE from "three";
 import {
   DEFAULT_BOX_COLOR,
@@ -206,6 +207,8 @@ export function populateBatchedExportGroup(targetGroup, item) {
       metalness: 0.05,
     });
     targetGroup.add(new THREE.Mesh(getCachedPalletBaseGeometry(pw, pd, ph), palMat));
+
+    if (isPalletDynamicAddress(props)) return;
 
     const seedBase = resolveSeedBase({
       colorSeed: props.colorSeed,

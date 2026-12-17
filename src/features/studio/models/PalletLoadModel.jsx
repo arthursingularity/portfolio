@@ -1,5 +1,6 @@
 "use client";
 
+import { isPalletDynamicAddress } from "@/domain/warehouse/addressCodes";
 import React, { useLayoutEffect, useMemo, useRef } from "react";
 import { DEFAULT_BOX_COLOR } from "@/domain/warehouse/crateCatalog";
 import { getPalletPlasticCratesLayout } from "@/domain/warehouse/crateLayouts";
@@ -28,6 +29,7 @@ function PalletLoadModel({
   height = PALLET_HEIGHT,
   color = "#c49a67",
   wireframe = false,
+  addressType = "D",
   boxType = "plastica",
   boxCount = 0,
   boxColor = DEFAULT_BOX_COLOR,
@@ -37,6 +39,8 @@ function PalletLoadModel({
   seed = null,
   position = null,
 }) {
+  const hideBoxes = isPalletDynamicAddress({ addressType });
+  const effectiveBoxCount = hideBoxes ? 0 : boxCount;
   const horizRef = useRef(null);
   const vertRef = useRef(null);
 
@@ -87,9 +91,14 @@ function PalletLoadModel({
   const currentBoxType = boxType || "plastica";
 
   const boxLayout = useMemo(() => {
-    if (currentBoxType !== "plastica") return { horizontal: [], vertical: [] };
-    return getPalletPlasticCratesLayout({ boxCount, boxColor, seedBase, height });
-  }, [currentBoxType, boxCount, boxColor, seedBase, height]);
+    if (hideBoxes || currentBoxType !== "plastica") return { horizontal: [], vertical: [] };
+    return getPalletPlasticCratesLayout({
+      boxCount: effectiveBoxCount,
+      boxColor,
+      seedBase,
+      height,
+    });
+  }, [hideBoxes, currentBoxType, effectiveBoxCount, boxColor, seedBase, height]);
 
   useLayoutEffect(() => {
     if (horizRef.current && boxLayout.horizontal.length > 0) {
@@ -103,9 +112,9 @@ function PalletLoadModel({
   return (
     <group position={[0, 0, 0]}>
       <mesh geometry={palletGeo} material={palletMaterial} />
-      {currentBoxType === "ulma_m" && (
+      {!hideBoxes && currentBoxType === "ulma_m" && (
         <UlmaMediumStackModel
-          boxCount={boxCount}
+          boxCount={effectiveBoxCount}
           baseY={height}
           wireframe={wireframe}
           itemId={itemId}
@@ -115,9 +124,9 @@ function PalletLoadModel({
           position={position}
         />
       )}
-      {currentBoxType === "ulma_p" && (
+      {!hideBoxes && currentBoxType === "ulma_p" && (
         <UlmaThinStackModel
-          boxCount={boxCount}
+          boxCount={effectiveBoxCount}
           baseY={height}
           wireframe={wireframe}
           itemId={itemId}
@@ -127,9 +136,9 @@ function PalletLoadModel({
           position={position}
         />
       )}
-      {currentBoxType === "caixa_gancho" && (
+      {!hideBoxes && currentBoxType === "caixa_gancho" && (
         <HookCrateStackModel
-          boxCount={boxCount}
+          boxCount={effectiveBoxCount}
           baseY={height}
           wireframe={wireframe}
           itemId={itemId}
@@ -139,14 +148,14 @@ function PalletLoadModel({
           position={position}
         />
       )}
-      {currentBoxType === "plastica" && boxLayout.horizontal.length > 0 && (
+      {!hideBoxes && currentBoxType === "plastica" && boxLayout.horizontal.length > 0 && (
         <instancedMesh
           ref={horizRef}
           args={[geomHorizontal, boxInstMat, 18]}
           frustumCulled={false}
         />
       )}
-      {currentBoxType === "plastica" && boxLayout.vertical.length > 0 && (
+      {!hideBoxes && currentBoxType === "plastica" && boxLayout.vertical.length > 0 && (
         <instancedMesh
           ref={vertRef}
           args={[geomVertical, boxInstMat, 12]}

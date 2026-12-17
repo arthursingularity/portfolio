@@ -1,3 +1,4 @@
+import { isPalletDynamicAddress } from "@/domain/warehouse/addressCodes";
 import * as THREE from "three";
 import {
   CAIXA_ALTURA,
@@ -126,7 +127,10 @@ export function computeItemLocalBox(item, node = null, outBox = new THREE.Box3()
       }
 
       case "pallet": {
-        const ext = computePalletLocalExtents(props);
+        const effectiveProps = isPalletDynamicAddress(props)
+          ? { ...props, boxCount: 0 }
+          : props;
+        const ext = computePalletLocalExtents(effectiveProps);
         outBox.min.set(ext.minX, ext.minY, ext.minZ);
         outBox.max.set(ext.maxX, ext.maxY, ext.maxZ);
         return outBox;

@@ -1,5 +1,6 @@
 "use client";
 
+import { isPalletDynamicAddress } from "@/domain/warehouse/addressCodes";
 import * as THREE from "three";
 import {
   DEFAULT_BOX_COLOR,
@@ -288,6 +289,8 @@ export function buildInstancedSceneBuckets(items) {
       _tmpPos.set(0, 0, 0);
       _localMat.compose(_tmpPos, _tmpQuat, _tmpScl);
       pushInstance(`pallet_base_${palKey}`, palGeo, palletBaseMat, item.id, _itemMat, _localMat, palCol);
+
+      if (isPalletDynamicAddress(props)) continue;
 
       const seedBase = resolveSeedBase({
         colorSeed: props.colorSeed,

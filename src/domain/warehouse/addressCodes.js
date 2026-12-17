@@ -20,6 +20,16 @@ export function getProjectAddressPrefix(projectName) {
   return clean || "01";
 }
 
+/**
+ * Retorna true quando o pallet está configurado como endereço Dinâmico ('D'),
+ * condição em que suas caixas devem ficar invisíveis.
+ */
+export function isPalletDynamicAddress(props = {}) {
+  const normalized = String(props?.addressType || "").trim().toLowerCase();
+  const isFixed = normalized === "f" || normalized === "fixo";
+  return !isFixed;
+}
+
 export function getDefaultAddressCode(projectName) {
   return `${getProjectAddressPrefix(projectName)}A01N1`;
 }

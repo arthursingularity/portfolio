@@ -46,10 +46,17 @@ export default function BoxRailPropertiesEditor({
     [isMultiColumnGroup]
   );
 
+  const boxMode = item.props?.boxMode === "conjunto" ? "conjunto" : "avulso";
+  const columnCount =
+    boxMode === "conjunto"
+      ? Math.max(1, parseInt(item.props?.columnCount, 10) || 1)
+      : 1;
+
   const isBoxMultiplied = Boolean(
     item.isMultiplied ||
       item.props?.isMultiplied ||
       boxGroupCount > 1 ||
+      columnCount > 1 ||
       item.props?.connectedLeft ||
       item.props?.connectedRight
   );
@@ -118,6 +125,44 @@ export default function BoxRailPropertiesEditor({
         value={item.props?.addressType || "F"}
         onChange={(val) => onUpdateProps(item.id, { addressType: val })}
       />
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[11px] font-medium text-white/55">
+          Modo do Objeto
+        </span>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (boxMode !== "avulso") {
+                onUpdateProps(item.id, { boxMode: "avulso" });
+              }
+            }}
+            className={`px-2 py-1.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+              boxMode === "avulso"
+                ? "bg-white text-black border-white"
+                : "bg-white/[0.04] border-white/[0.08] text-white/70 hover:bg-white/[0.08] hover:text-white"
+            }`}
+          >
+            Avulso
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (boxMode !== "conjunto") {
+                onUpdateProps(item.id, { boxMode: "conjunto" });
+              }
+            }}
+            className={`px-2 py-1.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+              boxMode === "conjunto"
+                ? "bg-white text-black border-white"
+                : "bg-white/[0.04] border-white/[0.08] text-white/70 hover:bg-white/[0.08] hover:text-white"
+            }`}
+          >
+            Conjunto
+          </button>
+        </div>
+      </div>
 
       <div className="flex flex-col gap-1.5">
         <span className="text-[11px] font-medium text-white/55">
@@ -219,7 +264,11 @@ export default function BoxRailPropertiesEditor({
             onClick={handleMultiply}
             className="flex-1 h-7 rounded bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-[11px] font-medium text-white transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
           >
-            {isBoxMultiplied ? "Já multiplicado" : "Multiplicar"}
+            {isBoxMultiplied
+              ? boxMode === "conjunto" && columnCount > 1
+                ? `Conjunto (${columnCount} col.)`
+                : "Já multiplicado"
+              : "Multiplicar"}
           </button>
         </div>
         <HorizontalAlignButton

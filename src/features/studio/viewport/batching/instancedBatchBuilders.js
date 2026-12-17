@@ -3,12 +3,15 @@
 import { isPalletDynamicAddress } from "@/domain/warehouse/addressCodes";
 import * as THREE from "three";
 import {
+  CAIXA_LARGURA,
   DEFAULT_BOX_COLOR,
+  GAP_Y,
   HOOK_CRATE_SPEC,
   ULMA_M_SPEC,
   ULMA_P_SPEC,
 } from "@/domain/warehouse/crateCatalog";
 import {
+  getBoxRailColumnCount,
   getBoxRailLayoutData,
   getHookCrateLayout,
   getPalletPlasticCratesLayout,
@@ -228,49 +231,81 @@ export function buildInstancedSceneBuckets(items) {
 
     if (item.type === "box") {
       const props = item.props || {};
-      const layout = getBoxRailLayoutData(props, {
+      const columnCount = getBoxRailColumnCount(props);
+      const colStep = CAIXA_LARGURA + GAP_Y;
+      const baseSeed = resolveSeedBase({
+        colorSeed: props.colorSeed,
+        seed: props.seed,
         itemId: item.id,
         modelId: item.id,
         position: item.position,
+        fallbackSeed: 12345,
       });
 
       _tmpQuat.identity();
       _tmpScl.set(1, 1, 1);
 
-      if (layout.steelKey) {
-        const steelGeo = getCachedBoxSteelGeometry({
-          hasRail: layout.hasRail,
-          hasVaral: layout.hasVaral,
-          isDoubleRail: layout.isDoubleRail,
-          connectedLeft: layout.connectedLeft,
-          connectedRight: layout.connectedRight,
+      for (let colIdx = 0; colIdx < columnCount; colIdx++) {
+        const offsetX = colIdx * colStep;
+        const colProps =
+          columnCount > 1
+            ? {
+                ...props,
+                connectedLeft: colIdx > 0,
+                connectedRight: colIdx < columnCount - 1,
+                colorSeed: baseSeed + colIdx * 97.13,
+              }
+            : props;
+
+        const layout = getBoxRailLayoutData(colProps, {
+          itemId: item.id,
+          modelId: item.id,
+          position: item.position,
         });
-        if (steelGeo) {
-          _tmpPos.set(0, 0, 0);
-          _localMat.compose(_tmpPos, _tmpQuat, _tmpScl);
-          pushInstance(
-            `box_steel_${layout.steelKey}`,
-            steelGeo,
-            boxSteelMat,
-            item.id,
-            _itemMat,
-            _localMat,
-            RAIL_ORANGE_COLOR
-          );
+
+        if (layout.steelKey) {
+          const steelGeo = getCachedBoxSteelGeometry({
+            hasRail: layout.hasRail,
+            hasVaral: layout.hasVaral,
+            isDoubleRail: layout.isDoubleRail,
+            connectedLeft: layout.connectedLeft,
+            connectedRight: layout.connectedRight,
+          });
+          if (steelGeo) {
+            _tmpPos.set(offsetX, 0, 0);
+            _localMat.compose(_tmpPos, _tmpQuat, _tmpScl);
+            pushInstance(
+              `box_steel_${layout.steelKey}`,
+              steelGeo,
+              boxSteelMat,
+              item.id,
+              _itemMat,
+              _localMat,
+              RAIL_ORANGE_COLOR
+            );
+          }
         }
-      }
 
-      if (layout.hasVaral && layout.placaPosition) {
-        _tmpPos.set(...layout.placaPosition);
-        _localMat.compose(_tmpPos, _tmpQuat, _tmpScl);
-        pushInstance("box_placa", boxPlacaGeo, boxPlacaMat, item.id, _itemMat, _localMat, PLACA_COLOR);
-      }
+        if (layout.hasVaral && layout.placaPosition) {
+          _tmpPos.set(
+            layout.placaPosition[0] + offsetX,
+            layout.placaPosition[1],
+            layout.placaPosition[2]
+          );
+          _localMat.compose(_tmpPos, _tmpQuat, _tmpScl);
+          pushInstance("box_placa", boxPlacaGeo, boxPlacaMat, item.id, _itemMat, _localMat, PLACA_COLOR);
+        }
 
-      for (let cIdx = 0; cIdx < layout.crates.length; cIdx++) {
-        const crate = layout.crates[cIdx];
-        _tmpPos.set(crate.position[0], crate.position[1], crate.position[2]);
-        _localMat.compose(_tmpPos, _tmpQuat, _tmpScl);
-        pushInstance("box_crates", boxCrateGeo, boxCrateMat, item.id, _itemMat, _localMat, crate.color);
+        for (let cIdx = 0; cIdx < layout.crates.length; cIdx++) {
+          const crate = layout.crates[cIdx];
+          _tmpPos.set(
+            crate.position[0] + offsetX,
+            crate.position[1],
+            crate.position[2]
+          );
+          _localMat.compose(_tmpPos, _tmpQuat, _tmpScl);
+          pushInstance("box_crates", boxCrateGeo, boxCrateMat, item.id, _itemMat, _localMat, crate.color);
+        }
       }
       continue;
     }

@@ -3,12 +3,15 @@
 import { isPalletDynamicAddress } from "@/domain/warehouse/addressCodes";
 import * as THREE from "three";
 import {
+  CAIXA_LARGURA,
   DEFAULT_BOX_COLOR,
+  GAP_Y,
   HOOK_CRATE_SPEC,
   ULMA_M_SPEC,
   ULMA_P_SPEC,
 } from "@/domain/warehouse/crateCatalog";
 import {
+  getBoxRailColumnCount,
   getBoxRailLayoutData,
   getHookCrateLayout,
   getPalletPlasticCratesLayout,
@@ -155,45 +158,77 @@ export function populateBatchedExportGroup(targetGroup, item) {
   }
 
   if (item.type === "box") {
-    const layout = getBoxRailLayoutData(props, {
+    const columnCount = getBoxRailColumnCount(props);
+    const colStep = CAIXA_LARGURA + GAP_Y;
+    const baseSeed = resolveSeedBase({
+      colorSeed: props.colorSeed,
+      seed: props.seed,
       itemId: item.id,
       modelId: item.id,
       position: item.position,
+      fallbackSeed: 12345,
     });
 
-    if (layout.steelKey) {
-      const steelGeo = getCachedBoxSteelGeometry({
-        hasRail: layout.hasRail,
-        hasVaral: layout.hasVaral,
-        isDoubleRail: layout.isDoubleRail,
-        connectedLeft: layout.connectedLeft,
-        connectedRight: layout.connectedRight,
+    for (let colIdx = 0; colIdx < columnCount; colIdx++) {
+      const colProps =
+        columnCount > 1
+          ? {
+              ...props,
+              connectedLeft: colIdx > 0,
+              connectedRight: colIdx < columnCount - 1,
+              colorSeed: baseSeed + colIdx * 97.13,
+            }
+          : props;
+
+      const layout = getBoxRailLayoutData(colProps, {
+        itemId: item.id,
+        modelId: item.id,
+        position: item.position,
       });
-      if (steelGeo) {
-        const orangeMat = getSharedStandardMaterial({
-          color: "#FF6600",
-          roughness: 0.38,
-          metalness: 0.33,
+
+      const colGroup = columnCount > 1 ? new THREE.Group() : targetGroup;
+      if (columnCount > 1) {
+        colGroup.position.set(colIdx * colStep, 0, 0);
+      }
+
+      if (layout.steelKey) {
+        const steelGeo = getCachedBoxSteelGeometry({
+          hasRail: layout.hasRail,
+          hasVaral: layout.hasVaral,
+          isDoubleRail: layout.isDoubleRail,
+          connectedLeft: layout.connectedLeft,
+          connectedRight: layout.connectedRight,
         });
-        targetGroup.add(new THREE.Mesh(steelGeo, orangeMat));
+        if (steelGeo) {
+          const orangeMat = getSharedStandardMaterial({
+            color: "#FF6600",
+            roughness: 0.38,
+            metalness: 0.33,
+          });
+          colGroup.add(new THREE.Mesh(steelGeo, orangeMat));
+        }
+      }
+
+      if (layout.hasVaral && layout.placaPosition) {
+        const placaMat = getSharedStandardMaterial({
+          color: "#18181b",
+          roughness: 0.5,
+          metalness: 0.2,
+        });
+        const placaMesh = new THREE.Mesh(getCachedBoxPlacaGeometry(), placaMat);
+        placaMesh.position.set(...layout.placaPosition);
+        colGroup.add(placaMesh);
+      }
+
+      addCrateMeshes(colGroup, layout.crates, getCachedBoxCrateGeometry(), {
+        roughness: 0.65,
+        metalness: 0.05,
+      });
+
+      if (columnCount > 1) {
+        targetGroup.add(colGroup);
       }
     }
-
-    if (layout.hasVaral && layout.placaPosition) {
-      const placaMat = getSharedStandardMaterial({
-        color: "#18181b",
-        roughness: 0.5,
-        metalness: 0.2,
-      });
-      const placaMesh = new THREE.Mesh(getCachedBoxPlacaGeometry(), placaMat);
-      placaMesh.position.set(...layout.placaPosition);
-      targetGroup.add(placaMesh);
-    }
-
-    addCrateMeshes(targetGroup, layout.crates, getCachedBoxCrateGeometry(), {
-      roughness: 0.65,
-      metalness: 0.05,
-    });
     return;
   }
 

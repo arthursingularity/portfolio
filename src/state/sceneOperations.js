@@ -1361,6 +1361,54 @@ export function computeBoxRailMultiplication({
   projectName,
 }) {
   if (count < 2) return null;
+
+  if (target.props?.boxMode === "conjunto") {
+    const curCols = Math.max(1, parseInt(target.props?.columnCount, 10) || 1);
+    if (curCols > 1) return null;
+    const defaultAddrCode = getDefaultAddressCode(projectName);
+    const baseBoxAddrName =
+      target.folderName && !/^(PRATELEIRA G|Trilho)\s+\d+/i.test(target.folderName)
+        ? target.folderName
+        : target.props?.folderName &&
+            !/^(PRATELEIRA G|Trilho)\s+\d+/i.test(target.props.folderName)
+          ? target.props.folderName
+          : defaultAddrCode;
+    const folderId =
+      target.folderId && !String(target.folderId).startsWith("folder_box_")
+        ? target.folderId
+        : `folder_addr_${target.id}`;
+    const boxCodeName = getBoxRailAddressCodeName(target.props);
+
+    return items.map((it) => {
+      if (it.id !== target.id) return it;
+      const nextProps = {
+        ...it.props,
+        boxMode: "conjunto",
+        columnCount: count,
+        isMultiplied: true,
+        connectedLeft: false,
+        connectedRight: false,
+        folderId,
+        folderName: baseBoxAddrName,
+      };
+      delete nextProps.groupId;
+      delete nextProps.parentFolderId;
+      delete nextProps.parentFolderName;
+      const updated = {
+        ...it,
+        isMultiplied: true,
+        folderId,
+        folderName: baseBoxAddrName,
+        name: boxCodeName,
+        props: nextProps,
+      };
+      delete updated.groupId;
+      delete updated.parentFolderId;
+      delete updated.parentFolderName;
+      return updated;
+    });
+  }
+
   const targetGroupId = target.groupId || target.props?.groupId;
   if (target.isMultiplied || target.props?.isMultiplied) return null;
   if (targetGroupId) {
@@ -1651,4 +1699,114 @@ export function computeSeparatedItems(target) {
       props: deepCloneValue(p.props || {}),
     };
   });
+}
+
+/**
+ * Converte um grupo de colunas de caixa plástica em 1 único objeto (modo Conjunto),
+ * preservando o ID do item selecionado e posicionando na primeira coluna.
+ */
+export function convertBoxGroupToConjunto(items, target, projectName = "33") {
+  if (!Array.isArray(items) || !target || target.type !== "box") return items;
+
+  const targetGroupId = target.groupId || target.props?.groupId;
+  const targetParentId = target.parentFolderId || target.props?.parentFolderId;
+
+  const groupBoxes =
+    targetGroupId || targetParentId
+      ? items.filter(
+          (it) =>
+            it.type === "box" &&
+            ((targetGroupId &&
+              (it.groupId === targetGroupId || it.props?.groupId === targetGroupId)) ||
+              (targetParentId &&
+                (it.parentFolderId === targetParentId ||
+                  it.props?.parentFolderId === targetParentId)))
+        )
+      : [target];
+
+  const sorted = sortBoxesAlongLocalX(groupBoxes);
+  const anchor = sorted[0] || target;
+  const columnCount = Math.max(
+    sorted.length,
+    parseInt(target.props?.columnCount, 10) || 1
+  );
+  const idsToRemove = new Set(groupBoxes.map((b) => b.id).filter((bid) => bid !== target.id));
+
+  const defaultAddrCode = getDefaultAddressCode(projectName);
+  const rawAddr = anchor.folderName || anchor.props?.folderName || target.folderName || target.props?.folderName;
+  const cleanAddr =
+    rawAddr && !/^(PRATELEIRA G|Trilho)\s+\d+/i.test(rawAddr) ? rawAddr : defaultAddrCode;
+  const folderId =
+    target.folderId && !String(target.folderId).startsWith("folder_box_")
+      ? target.folderId
+      : `folder_addr_${target.id}`;
+
+  return items
+    .filter((it) => !idsToRemove.has(it.id))
+    .map((it) => {
+      if (it.id !== target.id) return it;
+      const nextProps = {
+        ...it.props,
+        boxMode: "conjunto",
+        columnCount,
+        isMultiplied: columnCount > 1,
+        connectedLeft: false,
+        connectedRight: false,
+        folderId,
+        folderName: cleanAddr,
+      };
+      delete nextProps.groupId;
+      delete nextProps.parentFolderId;
+      delete nextProps.parentFolderName;
+
+      const updated = {
+        ...it,
+        isMultiplied: columnCount > 1,
+        position: [...(anchor.position || it.position)],
+        rotation: [...(anchor.rotation || it.rotation)],
+        folderId,
+        folderName: cleanAddr,
+        name: getBoxRailAddressCodeName(nextProps),
+        props: nextProps,
+      };
+      delete updated.groupId;
+      delete updated.parentFolderId;
+      delete updated.parentFolderName;
+      return updated;
+    });
+}
+
+/**
+ * Expande um objeto em modo Conjunto de volta para colunas individuais (modo Avulso).
+ */
+export function convertBoxConjuntoToAvulso(items, target, projectName = "33") {
+  if (!Array.isArray(items) || !target || target.type !== "box") return items;
+
+  const colCount = Math.max(1, parseInt(target.props?.columnCount, 10) || 1);
+  const resetTarget = {
+    ...target,
+    isMultiplied: false,
+    props: {
+      ...target.props,
+      boxMode: "avulso",
+      columnCount: 1,
+      isMultiplied: false,
+      connectedLeft: false,
+      connectedRight: false,
+    },
+  };
+
+  if (colCount < 2) {
+    return items.map((it) => (it.id === target.id ? resetTarget : it));
+  }
+
+  const baseList = items.map((it) => (it.id === target.id ? resetTarget : it));
+  return (
+    computeBoxRailMultiplication({
+      items: baseList,
+      target: resetTarget,
+      count: colCount,
+      projectName,
+    }) || baseList
+  );
 }

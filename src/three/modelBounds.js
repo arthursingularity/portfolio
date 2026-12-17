@@ -1,3 +1,4 @@
+import { BOX_RAIL_METRICS, getBoxRailColumnCount } from "@/domain/warehouse/crateLayouts";
 import { isPalletDynamicAddress } from "@/domain/warehouse/addressCodes";
 import * as THREE from "three";
 import {
@@ -101,13 +102,15 @@ export function computeItemLocalBox(item, node = null, outBox = new THREE.Box3()
         const isDoubleRail = Boolean(props.doubleRail || props.trilhoDuplo);
         const targetCount = props.maxHeight ?? props.count ?? 6;
         const safeCount = Math.min(6, Math.max(0, targetCount));
+        const columnCount = getBoxRailColumnCount(props);
+        const colStep = crateW + GAP_Y;
 
-        const bridgeLeft = props.connectedLeft ? GAP_Y / 2 : 0;
-        const bridgeRight = props.connectedRight ? GAP_Y / 2 : 0;
+        const bridgeLeft = columnCount === 1 && props.connectedLeft ? GAP_Y / 2 : 0;
+        const bridgeRight = columnCount === 1 && props.connectedRight ? GAP_Y / 2 : 0;
         const baseY = hasRail ? railH : 0;
 
         const minX = -crateW / 2 - bridgeLeft;
-        const maxX = crateW / 2 + bridgeRight;
+        const maxX = crateW / 2 + bridgeRight + (columnCount - 1) * colStep;
         const minZ = hasVaral ? -crateD / 2 - postD : -crateD / 2;
         const maxZ = isDoubleRail ? crateD / 2 + gapZ + crateD : crateD / 2;
 

@@ -242,3 +242,8 @@ export function getHookCrateLayout({
     };
   });
 }
+
+export function getBoxRailColumnCount(props = {}) {
+  if (props?.boxMode !== "conjunto") return 1;
+  return Math.max(1, Math.min(200, parseInt(props.columnCount, 10) || 1));
+}

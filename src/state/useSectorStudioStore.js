@@ -34,6 +34,8 @@ import {
   sortBoxesAlongLocalX,
   syncAddressFoldersInList,
   syncRackItemsInList,
+  convertBoxConjuntoToAvulso,
+  convertBoxGroupToConjunto,
 } from "./sceneOperations";
 import {
   loadClipboardFromStorage,
@@ -379,6 +381,17 @@ export function useSectorStudioStore(projectName = "33") {
             };
           })
         );
+        return;
+      }
+
+      if (target?.type === "box" && "boxMode" in propUpdates) {
+        const nextMode = propUpdates.boxMode === "conjunto" ? "conjunto" : "avulso";
+        setItems((prev) => {
+          const currentTarget = prev.find((it) => it.id === id) || target;
+          return nextMode === "conjunto"
+            ? convertBoxGroupToConjunto(prev, currentTarget, projectName)
+            : convertBoxConjuntoToAvulso(prev, currentTarget, projectName);
+        });
         return;
       }
 

@@ -7,7 +7,6 @@ import {
   CAIXA_LARGURA,
   GAP_Y,
 } from "@/domain/warehouse/crateCatalog";
-import { BOX_RAIL_METRICS } from "@/domain/warehouse/crateLayouts";
 import { DRAWER_G_CONFIG } from "@/domain/warehouse/drawerShelfConfig";
 import { computePalletLocalExtents } from "@/domain/warehouse/palletMetrics";
 import { computeRackLayout } from "@/domain/warehouse/rackLayout";

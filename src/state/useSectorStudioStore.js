@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  MAX_CAIXA_GANCHO_BOXES,
+  MAX_PALLET_BOXES,
+  ULMA_M_SPEC,
+  ULMA_P_SPEC,
+} from "@/domain/warehouse/crateCatalog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getBoxRailAddressCodeName,
@@ -35,6 +41,18 @@ import {
   persistClipboardToStorage,
   persistSceneToStorage,
 } from "./sceneStorage";
+
+function clampPalletBoxCount(boxType, rawCount) {
+  const maxBoxes =
+    boxType === "ulma_m"
+      ? ULMA_M_SPEC.maxBoxes
+      : boxType === "ulma_p"
+        ? ULMA_P_SPEC.maxBoxes
+        : boxType === "caixa_gancho"
+          ? MAX_CAIXA_GANCHO_BOXES
+          : MAX_PALLET_BOXES;
+  return Math.min(maxBoxes, Math.max(0, Math.round(Number(rawCount) || 0)));
+}
 
 /**
  * Hook central de gerenciamento de estado do Sector Studio 3D:
@@ -399,11 +417,27 @@ export function useSectorStudioStore(projectName = "33") {
         });
 
         const targetRackId =
-          target?.type === "rack"
-            ? target.id
-            : target?.type === "pallet"
-              ? target.rackId || target.props?.rackId
-              : null;
+        target?.type === "rack"
+          ? target.id
+          : target?.type === "pallet"
+            ? target.rackId || target.props?.rackId
+            : null;
+
+      const rawTargetRackLevel =
+        target?.type === "pallet" && target?.props?.rackLevel !== undefined
+          ? parseInt(target.props.rackLevel, 10)
+          : NaN;
+      const targetRackLevel = Number.isNaN(rawTargetRackLevel)
+        ? null
+        : rawTargetRackLevel;
+
+      const shouldSyncRackLevelBoxCount =
+        target?.type === "pallet" &&
+        Boolean(targetRackId) &&
+        targetRackLevel !== null &&
+        "boxCount" in propUpdates &&
+        (!("boxType" in propUpdates) ||
+          Number(propUpdates.boxCount) !== Number(target.props?.boxCount ?? 0));
 
         if (targetRackId) {
           const rackChanged =

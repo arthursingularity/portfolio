@@ -105,6 +105,19 @@ export function syncRackItemsInList(list, rackId, projectName = "33") {
   }
 
   const validSlotPallets = Array.from(existingSlotMap.values());
+  
+  const levelDefaultBoxCount = new Map();
+  for (const p of validSlotPallets) {
+    const lvl = parseInt(p.props?.rackLevel, 10);
+    const count = parseInt(p.props?.boxCount, 10) || 0;
+    if (
+      !Number.isNaN(lvl) &&
+      (!levelDefaultBoxCount.has(lvl) || count > levelDefaultBoxCount.get(lvl))
+    ) {
+      levelDefaultBoxCount.set(lvl, count);
+    }
+  }
+
   const layout = computeRackLayout(
     rackProps,
     rack.position || [0, 0, 0],
@@ -161,7 +174,7 @@ export function syncRackItemsInList(list, rackId, projectName = "33") {
           const palletId = `pallet-${rack.id}-m${m}-l${lvl}-s${s}-${now}`;
           const folderId = `folder_addr_${palletId}`;
           const initialPalletProps = {
-            boxCount: 0,
+            boxCount: levelDefaultBoxCount.get(lvl) || 0,
             boxType: "plastica",
             boxColor: DEFAULT_BOX_COLOR,
             addressType: "D",

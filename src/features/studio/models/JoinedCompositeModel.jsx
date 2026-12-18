@@ -6,6 +6,7 @@ import CubeModel from "./CubeModel";
 import ElectricChargerModel from "./ElectricChargerModel";
 import ElectricForkliftModel from "./ElectricForkliftModel";
 import GirafaAzulModel from "./GirafaAzulModel";
+import IndustrialWallModel from "./IndustrialWallModel";
 import MetalBarModel from "./MetalBarModel";
 import WallModel from "./WallModel";
 import WarehouseFloorModel from "./WarehouseFloorModel";
@@ -28,6 +29,9 @@ function JoinedCompositeModel({ parts = [] }) {
         return (
           <group key={key} position={pos} rotation={rot} scale={scl}>
             {part.type === "wall" && <WallModel {...part.props} />}
+            {part.type === "industrial_wall" && (
+              <IndustrialWallModel {...part.props} />
+            )}
             {part.type === "bar" && <MetalBarModel {...part.props} />}
             {part.type === "cube" && <CubeModel {...part.props} />}
             {part.type === "table" && <WorkstationTableModel {...part.props} />}

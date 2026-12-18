@@ -13,9 +13,13 @@ export function getSharedStandardMaterial({
   wireframe = false,
   side = THREE.FrontSide,
   vertexColors = false,
+  transparent = false,
+  opacity = 1,
+  depthWrite = true,
 } = {}) {
   const normColor = String(color || "#ffffff").trim().toLowerCase();
-  const key = `${normColor}_${Number(roughness).toFixed(3)}_${Number(metalness).toFixed(3)}_${wireframe ? 1 : 0}_${side}_${vertexColors ? 1 : 0}`;
+  const normOpacity = Number(opacity ?? 1);
+  const key = `${normColor}_${Number(roughness).toFixed(3)}_${Number(metalness).toFixed(3)}_${wireframe ? 1 : 0}_${side}_${vertexColors ? 1 : 0}_${transparent ? 1 : 0}_${normOpacity.toFixed(3)}_${depthWrite ? 1 : 0}`;
 
   if (standardMaterialCache.has(key)) {
     return standardMaterialCache.get(key);
@@ -28,6 +32,9 @@ export function getSharedStandardMaterial({
     wireframe,
     side,
     vertexColors,
+    transparent,
+    opacity: normOpacity,
+    depthWrite,
   });
 
   standardMaterialCache.set(key, mat);

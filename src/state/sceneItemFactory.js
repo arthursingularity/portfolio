@@ -10,7 +10,12 @@ import {
   MAX_CAIXA_GANCHO_BOXES,
 } from "@/domain/warehouse/crateCatalog";
 import { getDrawerGColumnStep } from "@/domain/warehouse/drawerShelfConfig";
+import { INDUSTRIAL_WALL_DEFAULTS } from "@/features/studio/models/IndustrialWallModel";
 import { isAddressItemType } from "@/domain/warehouse/modelCapabilities";
+import {
+  PALETE_TOPO_GAP,
+  PORTA_PALETE_PROFUNDIDADE,
+} from "@/domain/warehouse/rackLayout";
 
 /** Altura padrão de geração dos objetos (eixo Y Three.js) acima do grid. */
 export const DEFAULT_SPAWN_Z = 0.145;
@@ -156,8 +161,8 @@ export function createSceneItem({ type, items, spawnPos, projectName }) {
         levels: 3,
         quantity: 1,
         palletsPerLevel: 2,
-        depth: 1.15,
-        forkClearance: 0.16,
+        depth: PORTA_PALETE_PROFUNDIDADE,
+        forkClearance: PALETE_TOPO_GAP,
       };
       break;
     }
@@ -272,6 +277,10 @@ export function createSceneItem({ type, items, spawnPos, projectName }) {
     case "wall":
       newItem.name = `Parede ${items.filter((it) => it.type === "wall").length + 1}`;
       newItem.props = { width: 0.2, height: 2.8, depth: 4.0, color: "#d1d5db" };
+      break;
+    case "industrial_wall":
+      newItem.name = `Parede Industrial ${items.filter((it) => it.type === "industrial_wall").length + 1}`;
+      newItem.props = { ...INDUSTRIAL_WALL_DEFAULTS };
       break;
     case "bar":
       newItem.name = `Barra ${items.filter((it) => it.type === "bar").length + 1}`;

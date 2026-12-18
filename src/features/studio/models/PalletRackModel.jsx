@@ -9,15 +9,12 @@ function RackSideFrame({
   xPos,
   halfZ,
   postGeo,
-  footplateGeo,
-  footplateH,
   braceHGeo,
   braceDiagGeo,
   braces,
   totalHeight,
   postMaterial,
   braceMaterial,
-  footplateMaterial,
 }) {
   return (
     <group position={[xPos, 0, 0]}>
@@ -28,24 +25,12 @@ function RackSideFrame({
         castShadow
         receiveShadow
       />
-      <mesh
-        position={[0, footplateH / 2, halfZ]}
-        geometry={footplateGeo}
-        material={footplateMaterial}
-        receiveShadow
-      />
 
       <mesh
         position={[0, totalHeight / 2, -halfZ]}
         geometry={postGeo}
         material={postMaterial}
         castShadow
-        receiveShadow
-      />
-      <mesh
-        position={[0, footplateH / 2, -halfZ]}
-        geometry={footplateGeo}
-        material={footplateMaterial}
         receiveShadow
       />
 
@@ -132,16 +117,6 @@ const PalletRackModel = React.memo(function PalletRackModel({
     []
   );
 
-  const footplateMaterial = useMemo(
-    () =>
-      getSharedStandardMaterial({
-        color: RACK_CONFIG.footplateColor,
-        roughness: 0.5,
-        metalness: 0.6,
-      }),
-    []
-  );
-
   const {
     moduleCount,
     clearWidth,
@@ -157,8 +132,6 @@ const PalletRackModel = React.memo(function PalletRackModel({
 
   const halfZ = depth / 2 - postSize / 2;
   const braceSpanZ = Math.max(0.1, halfZ * 2);
-  const footplateH = 0.014;
-  const footplateSize = postSize + 0.04;
   const connectorW = 0.032;
   const connectorH = beamHeight;
 
@@ -172,7 +145,6 @@ const PalletRackModel = React.memo(function PalletRackModel({
     const t = RACK_CONFIG.braceThickness;
     return {
       postGeo: new THREE.BoxGeometry(postSize, totalHeight, postSize),
-      footplateGeo: new THREE.BoxGeometry(footplateSize, footplateH, footplateSize),
       braceHGeo: new THREE.BoxGeometry(t, t, braceSpanZ),
       braceDiagGeo: new THREE.BoxGeometry(t, t, diagLen),
       beamGeo: new THREE.BoxGeometry(clearWidth, beamHeight, beamDepth),
@@ -181,8 +153,6 @@ const PalletRackModel = React.memo(function PalletRackModel({
   }, [
     postSize,
     totalHeight,
-    footplateSize,
-    footplateH,
     braceSpanZ,
     diagLen,
     clearWidth,
@@ -258,15 +228,12 @@ const PalletRackModel = React.memo(function PalletRackModel({
           xPos={fx}
           halfZ={halfZ}
           postGeo={geometries.postGeo}
-          footplateGeo={geometries.footplateGeo}
-          footplateH={footplateH}
           braceHGeo={geometries.braceHGeo}
           braceDiagGeo={geometries.braceDiagGeo}
           braces={braces}
           totalHeight={totalHeight}
           postMaterial={postMaterial}
           braceMaterial={braceMaterial}
-          footplateMaterial={footplateMaterial}
         />
       ))}
 

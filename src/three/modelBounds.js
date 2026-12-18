@@ -16,6 +16,7 @@ import { computeRackLayout } from "@/domain/warehouse/rackLayout";
 import { COMPRIMENTO_GARFO as COUNTERBALANCE_FORK_LENGTH } from "@/features/studio/models/CounterbalanceForkliftModel";
 import { ALTURA_CARREGADOR } from "@/features/studio/models/ElectricChargerModel";
 import { COMPRIMENTO_GARFO } from "@/features/studio/models/ElectricForkliftModel";
+import { computeIndustrialWallMetrics } from "@/features/studio/models/IndustrialWallModel";
 import { COUNTERBALANCE_FORKLIFT_DIMENSIONS } from "@/three/geometries/counterbalanceForkliftGeometries";
 import { ELECTRIC_CHARGER_DIMENSIONS } from "@/three/geometries/electricChargerGeometries";
 import { ELECTRIC_FORKLIFT_DIMENSIONS } from "@/three/geometries/electricForkliftGeometries";
@@ -156,6 +157,13 @@ export function computeItemLocalBox(item, node = null, outBox = new THREE.Box3()
         const d = Math.max(0.01, Number(props.depth) || 4.0);
         outBox.min.set(-w / 2, 0, -d / 2);
         outBox.max.set(w / 2, h, d / 2);
+        return outBox;
+      }
+
+      case "industrial_wall": {
+        const m = computeIndustrialWallMetrics(props);
+        outBox.min.set(-m.totalWidth / 2, 0, -m.depth / 2);
+        outBox.max.set(m.totalWidth / 2, m.height, m.depth / 2);
         return outBox;
       }
 

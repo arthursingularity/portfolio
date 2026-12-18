@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useCallback, useMemo } from "react";
 import { Icon } from "@iconify/react";
 import BoxRailPropertiesEditor from "./editors/BoxRailPropertiesEditor";
 import CounterbalanceForkliftPropertiesEditor from "./editors/CounterbalanceForkliftPropertiesEditor";
@@ -10,6 +10,7 @@ import ElectricChargerPropertiesEditor from "./editors/ElectricChargerProperties
 import ElectricForkliftPropertiesEditor from "./editors/ElectricForkliftPropertiesEditor";
 import FloorPropertiesEditor from "./editors/FloorPropertiesEditor";
 import GirafaAzulPropertiesEditor from "./editors/GirafaAzulPropertiesEditor";
+import IndustrialWallPropertiesEditor from "./editors/IndustrialWallPropertiesEditor";
 import JoinedModelPropertiesEditor from "./editors/JoinedModelPropertiesEditor";
 import MetalBarPropertiesEditor from "./editors/MetalBarPropertiesEditor";
 import PalletPropertiesEditor from "./editors/PalletPropertiesEditor";
@@ -24,6 +25,7 @@ const TYPE_LABELS = {
   drawer_g: "Gaveta GG",
   floor: "Piso",
   wall: "Parede",
+  industrial_wall: "Parede Industrial",
   bar: "Barra Metálica",
   cube: "Cubo",
   table: "Mesa",
@@ -43,6 +45,7 @@ export default function PropertiesPanel({
   selectedItems = [],
   items = [],
   onUpdateProps,
+  onUpdatePropsMany,
   onUpdateTransform,
   onUpdateTransforms,
   onMultiplyColumns,
@@ -50,6 +53,33 @@ export default function PropertiesPanel({
   onSeparateMisgrouped,
   targetRegistryRef,
 }) {
+  const sameTypeSelectedItems = useMemo(
+    () =>
+      selectedItems.length > 1
+        ? selectedItems.filter((it) => it && it.type === item?.type)
+        : item
+          ? [item]
+          : [],
+    [selectedItems, item]
+  );
+  const hasMultiSelection = sameTypeSelectedItems.length > 1;
+
+  const handleUpdateProps = useCallback(
+    (targetId, propUpdates) => {
+      if (hasMultiSelection && item && targetId === item.id) {
+        const ids = sameTypeSelectedItems.map((it) => it.id);
+        if (onUpdatePropsMany) {
+          onUpdatePropsMany(ids, propUpdates);
+        } else {
+          ids.forEach((id) => onUpdateProps?.(id, propUpdates));
+        }
+        return;
+      }
+      onUpdateProps?.(targetId, propUpdates);
+    },
+    [hasMultiSelection, item, sameTypeSelectedItems, onUpdateProps, onUpdatePropsMany]
+  );
+
   if (!item) {
     return (
       <div className="h-full flex flex-col bg-[#141417] text-white select-none">
@@ -77,13 +107,13 @@ export default function PropertiesPanel({
   const renderEditor = () => {
     switch (item.type) {
       case "pallet":
-        return <PalletPropertiesEditor item={item} onUpdateProps={onUpdateProps} />;
+        return <PalletPropertiesEditor item={item} onUpdateProps={handleUpdateProps} />;
       case "rack":
         return (
           <RackPropertiesEditor
             item={item}
             items={items}
-            onUpdateProps={onUpdateProps}
+            onUpdateProps={handleUpdateProps}
           />
         );
       case "box":
@@ -92,7 +122,7 @@ export default function PropertiesPanel({
             item={item}
             selectedItems={selectedItems}
             items={items}
-            onUpdateProps={onUpdateProps}
+            onUpdateProps={handleUpdateProps}
             onUpdateTransform={onUpdateTransform}
             onUpdateTransforms={onUpdateTransforms}
             onMultiplyColumns={onMultiplyColumns}
@@ -106,7 +136,7 @@ export default function PropertiesPanel({
             item={item}
             selectedItems={selectedItems}
             items={items}
-            onUpdateProps={onUpdateProps}
+            onUpdateProps={handleUpdateProps}
             onUpdateTransform={onUpdateTransform}
             onUpdateTransforms={onUpdateTransforms}
             onMultiplyColumns={onMultiplyColumns}
@@ -115,42 +145,49 @@ export default function PropertiesPanel({
           />
         );
       case "floor":
-        return <FloorPropertiesEditor item={item} onUpdateProps={onUpdateProps} />;
+        return <FloorPropertiesEditor item={item} onUpdateProps={handleUpdateProps} />;
       case "wall":
-        return <WallPropertiesEditor item={item} onUpdateProps={onUpdateProps} />;
+        return <WallPropertiesEditor item={item} onUpdateProps={handleUpdateProps} />;
+      case "industrial_wall":
+        return (
+          <IndustrialWallPropertiesEditor
+            item={item}
+            onUpdateProps={handleUpdateProps}
+          />
+        );
       case "bar":
-        return <MetalBarPropertiesEditor item={item} onUpdateProps={onUpdateProps} />;
+        return <MetalBarPropertiesEditor item={item} onUpdateProps={handleUpdateProps} />;
       case "cube":
-        return <CubePropertiesEditor item={item} onUpdateProps={onUpdateProps} />;
+        return <CubePropertiesEditor item={item} onUpdateProps={handleUpdateProps} />;
       case "table":
-        return <TablePropertiesEditor item={item} onUpdateProps={onUpdateProps} />;
+        return <TablePropertiesEditor item={item} onUpdateProps={handleUpdateProps} />;
       case "electric_forklift":
       case "forklift":
         return (
           <ElectricForkliftPropertiesEditor
             item={item}
-            onUpdateProps={onUpdateProps}
+            onUpdateProps={handleUpdateProps}
           />
         );
       case "counterbalance_forklift":
         return (
           <CounterbalanceForkliftPropertiesEditor
             item={item}
-            onUpdateProps={onUpdateProps}
+            onUpdateProps={handleUpdateProps}
           />
         );
       case "girafa_azul":
         return (
           <GirafaAzulPropertiesEditor
             item={item}
-            onUpdateProps={onUpdateProps}
+            onUpdateProps={handleUpdateProps}
           />
         );
       case "electric_charger":
         return (
           <ElectricChargerPropertiesEditor
             item={item}
-            onUpdateProps={onUpdateProps}
+            onUpdateProps={handleUpdateProps}
           />
         );
       case "joined":
@@ -174,14 +211,16 @@ export default function PropertiesPanel({
       <div className="px-3 py-2 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <span className="text-xs font-medium text-white/85 block truncate">
-            {item.name || "Objeto"}
+            {hasMultiSelection
+              ? `${sameTypeSelectedItems.length} selecionados`
+              : item.name || "Objeto"}
           </span>
           <span className="text-[10px] font-mono text-white/35 uppercase">
             {TYPE_LABELS[item.type] || item.type}
           </span>
         </div>
         <span className="text-[10px] font-mono text-white/30 px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06] shrink-0">
-          Props
+          {hasMultiSelection ? `${sameTypeSelectedItems.length} sel.` : "Props"}
         </span>
       </div>
 

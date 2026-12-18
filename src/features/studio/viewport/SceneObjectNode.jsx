@@ -14,6 +14,7 @@ import GirafaAzulModel from "../models/GirafaAzulModel";
 import JoinedCompositeModel from "../models/JoinedCompositeModel";
 import MetalBarModel from "../models/MetalBarModel";
 import PalletRackModel from "../models/PalletRackModel";
+import IndustrialWallModel from "../models/IndustrialWallModel";
 import WallModel from "../models/WallModel";
 import WarehouseFloorModel from "../models/WarehouseFloorModel";
 import WorkstationTableModel from "../models/WorkstationTableModel";
@@ -127,6 +128,8 @@ function SceneObjectNode({
         );
       case "wall":
         return <WallModel {...item.props} />;
+      case "industrial_wall":
+        return <IndustrialWallModel {...item.props} />;
       case "bar":
         return <MetalBarModel {...item.props} />;
       case "cube":

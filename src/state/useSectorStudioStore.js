@@ -44,15 +44,19 @@ import {
   persistSceneToStorage,
 } from "./sceneStorage";
 
-function clampPalletBoxCount(boxType, rawCount) {
+import { PLACA_MAX_BOXES, isPlacaBase } from "@/domain/warehouse/palletMetrics";
+
+function clampPalletBoxCount(boxType, rawCount, palletBaseType = "palete") {
   const maxBoxes =
-    boxType === "ulma_m"
-      ? ULMA_M_SPEC.maxBoxes
-      : boxType === "ulma_p"
-        ? ULMA_P_SPEC.maxBoxes
-        : boxType === "caixa_gancho"
-          ? MAX_CAIXA_GANCHO_BOXES
-          : MAX_PALLET_BOXES;
+    palletBaseType === "placa"
+      ? PLACA_MAX_BOXES
+      : boxType === "ulma_m"
+        ? ULMA_M_SPEC.maxBoxes
+        : boxType === "ulma_p"
+          ? ULMA_P_SPEC.maxBoxes
+          : boxType === "caixa_gancho"
+            ? MAX_CAIXA_GANCHO_BOXES
+            : MAX_PALLET_BOXES;
   return Math.min(maxBoxes, Math.max(0, Math.round(Number(rawCount) || 0)));
 }
 
@@ -413,11 +417,66 @@ export function useSectorStudioStore(projectName = "33") {
           ? null
           : rawTargetRackLevel;
 
+        const rawTargetRackSlot =
+          currentTarget?.type === "pallet" &&
+          (currentTarget.props?.rackSlot ?? currentTarget.rackSlot) !== undefined
+            ? parseInt(currentTarget.props?.rackSlot ?? currentTarget.rackSlot, 10)
+            : NaN;
+        const targetRackSlot = Number.isNaN(rawTargetRackSlot)
+          ? null
+          : rawTargetRackSlot;
+
+        const rawTargetRackModule =
+          currentTarget?.type === "pallet" &&
+          (currentTarget.props?.rackModule ?? currentTarget.rackModule) !== undefined
+            ? parseInt(currentTarget.props?.rackModule ?? currentTarget.rackModule, 10)
+            : NaN;
+        const targetRackModule = Number.isNaN(rawTargetRackModule)
+          ? null
+          : rawTargetRackModule;
+
+        const isSwitchingBaseToPalete =
+          currentTarget?.type === "pallet" &&
+          Boolean(targetRackId) &&
+          propUpdates.palletBaseType === "palete" &&
+          targetRackModule !== null &&
+          targetRackLevel !== null &&
+          targetRackSlot !== null;
+
+        if (isSwitchingBaseToPalete) {
+          const kept = [];
+          for (const item of prev) {
+            const pRackId = item.rackId || item.props?.rackId;
+            const sameSlot =
+              item.type === "pallet" &&
+              pRackId === targetRackId &&
+              parseInt(item.props?.rackModule, 10) === targetRackModule &&
+              parseInt(item.props?.rackLevel, 10) === targetRackLevel &&
+              parseInt(item.props?.rackSlot, 10) === targetRackSlot;
+            if (sameSlot) {
+              if (item.id !== id) continue;
+              const nextProps = { ...item.props, palletBaseType: "palete" };
+              delete nextProps.placaIndex;
+              delete nextProps.width;
+              delete nextProps.height;
+              kept.push({
+                ...item,
+                name: resolvePalletName(nextProps),
+                props: nextProps,
+              });
+              continue;
+            }
+            kept.push(item);
+          }
+          return syncRackItemsInList(kept, targetRackId, projectName);
+        }
+
         const shouldSyncRackLevelBoxCount =
           currentTarget?.type === "pallet" &&
           Boolean(targetRackId) &&
           targetRackLevel !== null &&
           "boxCount" in propUpdates &&
+          !("palletBaseType" in propUpdates) &&
           (!("boxType" in propUpdates) ||
             Number(propUpdates.boxCount) !== Number(currentTarget.props?.boxCount ?? 0));
 
@@ -455,11 +514,14 @@ export function useSectorStudioStore(projectName = "33") {
             shouldSyncRackLevelBoxCount &&
             item.type === "pallet" &&
             (item.rackId || item.props?.rackId) === targetRackId &&
-            parseInt(item.props?.rackLevel ?? item.rackLevel, 10) === targetRackLevel
+            parseInt(item.props?.rackModule ?? item.rackModule, 10) === targetRackModule &&
+            parseInt(item.props?.rackLevel ?? item.rackLevel, 10) === targetRackLevel &&
+            isPlacaBase(item.props) === isPlacaBase(currentTarget.props)
           ) {
             const syncedBoxCount = clampPalletBoxCount(
               item.props?.boxType || "plastica",
-              propUpdates.boxCount
+              propUpdates.boxCount,
+              item.props?.palletBaseType || "palete"
             );
             const nextProps = {
               ...item.props,
@@ -486,7 +548,8 @@ export function useSectorStudioStore(projectName = "33") {
             currentTarget?.type === "pallet" &&
             ("boxCount" in propUpdates ||
               "boxType" in propUpdates ||
-              "orientacao" in propUpdates);
+              "orientacao" in propUpdates ||
+              "palletBaseType" in propUpdates);
           if (rackChanged || palletHeightChanged) {
             next = syncRackItemsInList(next, targetRackId, projectName);
           }
@@ -496,6 +559,151 @@ export function useSectorStudioStore(projectName = "33") {
       });
     },
     [items, pushHistory, projectName]
+  );
+
+  const updatePropsMany = useCallback(
+    (rawIds, propUpdates) => {
+      const uniqueIds = Array.from(new Set((rawIds || []).filter(Boolean)));
+      if (uniqueIds.length === 0 || !propUpdates) return;
+      if (uniqueIds.length === 1) {
+        updateProps(uniqueIds[0], propUpdates);
+        return;
+      }
+
+      pushHistory(items);
+      const idSet = new Set(uniqueIds);
+
+      setItems((prev) => {
+        const affectedRackIds = new Set();
+        const isMergingPlacasToPalete = propUpdates.palletBaseType === "palete";
+        const slotsToMerge = new Map();
+
+        if (isMergingPlacasToPalete) {
+          for (const it of prev) {
+            if (!idSet.has(it.id) || it.type !== "pallet") continue;
+            const rId = it.rackId || it.props?.rackId;
+            const m = parseInt(it.props?.rackModule ?? it.rackModule, 10);
+            const lvl = parseInt(it.props?.rackLevel ?? it.rackLevel, 10);
+            const s = parseInt(it.props?.rackSlot ?? it.rackSlot, 10);
+            if (!rId || Number.isNaN(m) || Number.isNaN(lvl) || Number.isNaN(s)) continue;
+            const slotKey = `${rId}:${m}:${lvl}:${s}`;
+            if (!slotsToMerge.has(slotKey)) {
+              slotsToMerge.set(slotKey, { rackId: rId, m, lvl, s, keepId: it.id });
+              affectedRackIds.add(rId);
+            }
+          }
+        }
+
+        const kept = [];
+        for (const it of prev) {
+          if (isMergingPlacasToPalete && it.type === "pallet") {
+            const rId = it.rackId || it.props?.rackId;
+            const m = parseInt(it.props?.rackModule ?? it.rackModule, 10);
+            const lvl = parseInt(it.props?.rackLevel ?? it.rackLevel, 10);
+            const s = parseInt(it.props?.rackSlot ?? it.rackSlot, 10);
+            const slotKey =
+              rId && !Number.isNaN(m) && !Number.isNaN(lvl) && !Number.isNaN(s)
+                ? `${rId}:${m}:${lvl}:${s}`
+                : null;
+            const mergeInfo = slotKey ? slotsToMerge.get(slotKey) : null;
+            if (mergeInfo) {
+              if (it.id !== mergeInfo.keepId) continue;
+              const nextProps = { ...it.props, ...propUpdates, palletBaseType: "palete" };
+              delete nextProps.placaIndex;
+              delete nextProps.width;
+              delete nextProps.height;
+              kept.push({
+                ...it,
+                name: resolvePalletName(nextProps),
+                props: nextProps,
+              });
+              continue;
+            }
+          }
+
+          if (!idSet.has(it.id)) {
+            kept.push(it);
+            continue;
+          }
+
+          const nextProps = { ...it.props, ...propUpdates };
+
+          if (it.type === "pallet") {
+            if (
+              "boxCount" in propUpdates ||
+              "boxType" in propUpdates ||
+              "palletBaseType" in propUpdates
+            ) {
+              nextProps.boxCount = clampPalletBoxCount(
+                nextProps.boxType || "plastica",
+                nextProps.boxCount,
+                nextProps.palletBaseType || "palete"
+              );
+            }
+            const shouldSyncPalletName =
+              "boxType" in propUpdates ||
+              "boxColor" in propUpdates ||
+              "boxCount" in propUpdates ||
+              "addressType" in propUpdates ||
+              "palletBaseType" in propUpdates;
+            const rId = it.rackId || it.props?.rackId;
+            if (
+              rId &&
+              ("boxCount" in propUpdates ||
+                "boxType" in propUpdates ||
+                "orientacao" in propUpdates ||
+                "palletBaseType" in propUpdates)
+            ) {
+              affectedRackIds.add(rId);
+            }
+            kept.push({
+              ...it,
+              ...(shouldSyncPalletName ? { name: resolvePalletName(nextProps) } : {}),
+              props: nextProps,
+            });
+            continue;
+          }
+
+          if (it.type === "box") {
+            const shouldSyncBoxName =
+              "addressType" in propUpdates ||
+              "maxHeight" in propUpdates ||
+              "boxColor" in propUpdates ||
+              "selectedColors" in propUpdates ||
+              "boxColors" in propUpdates;
+            kept.push({
+              ...it,
+              ...(shouldSyncBoxName ? { name: getBoxRailAddressCodeName(nextProps) } : {}),
+              props: nextProps,
+            });
+            continue;
+          }
+
+          if (
+            it.type === "rack" &&
+            ("levels" in propUpdates ||
+              "quantity" in propUpdates ||
+              "palletsPerLevel" in propUpdates ||
+              "depth" in propUpdates ||
+              "forkClearance" in propUpdates)
+          ) {
+            affectedRackIds.add(it.id);
+          }
+
+          kept.push({
+            ...it,
+            props: nextProps,
+          });
+        }
+
+        let next = kept;
+        affectedRackIds.forEach((rId) => {
+          next = syncRackItemsInList(next, rId, projectName);
+        });
+        return next;
+      });
+    },
+    [items, pushHistory, projectName, updateProps]
   );
 
   const updateName = useCallback(
@@ -879,6 +1087,7 @@ export function useSectorStudioStore(projectName = "33") {
     updateTransform,
     updateTransforms,
     updateProps,
+    updatePropsMany,
     updateName,
     duplicateItem,
     multiplyColumns,

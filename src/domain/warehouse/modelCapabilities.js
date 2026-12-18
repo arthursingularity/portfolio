@@ -2,7 +2,15 @@
  * Capacidades e classificações de domínio dos tipos de modelos do cenário 3D.
  */
 
-export const RESIZABLE_TYPES = ["wall", "bar", "floor", "joined", "cube", "table"];
+export const RESIZABLE_TYPES = [
+  "wall",
+  "industrial_wall",
+  "bar",
+  "floor",
+  "joined",
+  "cube",
+  "table",
+];
 
 /** Modelos renderizados via GPU InstancedMesh batching em InstancedSceneBatcher. */
 export const BATCHED_ITEM_TYPES = new Set(["drawer_g", "box", "pallet"]);

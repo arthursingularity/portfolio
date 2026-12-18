@@ -9,9 +9,12 @@ import {
   PALLET_DEPTH,
   PALLET_HEIGHT,
   PALLET_WIDTH,
+  PLACA_HEIGHT,
+  getDefaultPlacaWidth,
 } from "@/domain/warehouse/palletMetrics";
 
 const palletBaseGeoCache = new Map();
+const placaBaseGeoCache = new Map();
 let cachedHorizontalBoxGeo = null;
 let cachedVerticalBoxGeo = null;
 
@@ -90,6 +93,27 @@ export function getCachedPalletBaseGeometry(
 
   palletBaseGeoCache.set(key, merged);
   return merged;
+}
+
+/**
+ * Geometria de uma Placa individual fina de madeira (sem pés/blocos).
+ */
+export function getCachedPlacaBaseGeometry(
+  width = getDefaultPlacaWidth(),
+  depth = PALLET_DEPTH,
+  height = PLACA_HEIGHT
+) {
+  const key = `placa_${Number(width).toFixed(4)}_${Number(depth).toFixed(4)}_${Number(height).toFixed(4)}`;
+  if (placaBaseGeoCache.has(key)) {
+    return placaBaseGeoCache.get(key);
+  }
+
+  const geo = new THREE.BoxGeometry(width, height, depth);
+  geo.translate(0, height / 2, 0);
+  geo.computeVertexNormals();
+
+  placaBaseGeoCache.set(key, geo);
+  return geo;
 }
 
 export function getCachedPalletPlasticGeometries() {

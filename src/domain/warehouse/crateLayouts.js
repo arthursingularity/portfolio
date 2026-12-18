@@ -17,7 +17,7 @@ import {
   computeUlmaColor,
   resolveSeedBase,
 } from "./deterministicColor";
-import { PALLET_HEIGHT } from "./palletMetrics";
+import { PALLET_HEIGHT, PLACA_MAX_BOXES } from "./palletMetrics";
 import { isBoxRailDynamicAddress } from "./addressCodes";
 
 export const BOX_RAIL_METRICS = {
@@ -120,22 +120,45 @@ export function getBoxRailLayoutData(props = {}, meta = {}) {
 }
 
 /**
- * Calcula disposição horizontal e vertical das caixas plásticas sobre o pallet.
+ * Calcula disposição horizontal e vertical das caixas plásticas sobre o pallet ou placa.
+ * Quando palletBaseType === "placa": no máximo 2 caixas, 1 fileira de altura, uma atrás da outra (eixo Z).
  */
 export function getPalletPlasticCratesLayout({
   boxCount = 0,
   boxColor = DEFAULT_BOX_COLOR,
   seedBase = 12345,
   height = PALLET_HEIGHT,
+  palletBaseType = "palete",
 }) {
-  const validCount = Math.min(MAX_PALLET_BOXES, Math.max(0, parseInt(boxCount, 10) || 0));
-  if (validCount <= 0) return { horizontal: [], vertical: [] };
-
   const boxL = CAIXA_COMPRIMENTO;
   const boxW = CAIXA_LARGURA;
   const boxH = CAIXA_ALTURA;
   const gap = GAP_LATERAL;
   const gapY = GAP_Y;
+
+  if (palletBaseType === "placa") {
+    const validCount = Math.min(PLACA_MAX_BOXES, Math.max(0, parseInt(boxCount, 10) || 0));
+    if (validCount <= 0) return { horizontal: [], vertical: [] };
+
+    // Caixas giradas em 90º (vertical): lado menor em X, lado maior em Z, 1 fileira de altura.
+    const depth2 = 2 * boxL + gap;
+    const startZ2 = -depth2 / 2;
+    const y = height + boxH / 2;
+    const zPositions = [startZ2 + boxL / 2, startZ2 + boxL + gap + boxL / 2];
+
+    const vertical = [];
+    for (let i = 0; i < validCount; i++) {
+      vertical.push({
+        position: [0, y, zPositions[i]],
+        color: computeBoxColor(boxColor, seedBase, i),
+        seedIndex: i,
+      });
+    }
+    return { horizontal: [], vertical };
+  }
+
+  const validCount = Math.min(MAX_PALLET_BOXES, Math.max(0, parseInt(boxCount, 10) || 0));
+  if (validCount <= 0) return { horizontal: [], vertical: [] };
 
   const patternWidth = boxL + gap + boxW;
   const leftColX = -patternWidth / 2 + boxL / 2;

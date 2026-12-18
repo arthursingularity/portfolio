@@ -9,6 +9,7 @@ const CATALOG_ITEMS = [
   { type: "box", name: "Caixa Plástica", icon: "at-icons:cube" },
   { type: "drawer_g", name: "Prateleira G", icon: "lucide:inbox" },
   { type: "wall", name: "Parede", icon: "lucide:brick-wall" },
+  { type: "industrial_wall", name: "Parede Industrial", icon: "lucide:layout-panel-top" },
   { type: "cube", name: "Cubo", icon: "lucide:box" },
   { type: "table", name: "Mesa", icon: "mdi:desk" },
   { type: "rack", name: "Porta-Paletes", icon: "lucide:layers" },

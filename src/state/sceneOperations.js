@@ -17,8 +17,17 @@ import {
   isModelResizable,
 } from "@/domain/warehouse/modelCapabilities";
 import {
+  PLACA_HEIGHT,
+  PLACA_MAX_BOXES,
+  PLACA_PLANK_COUNT,
+  isPlacaBase,
+} from "@/domain/warehouse/palletMetrics";
+import {
+  PLACA_PLACA_GAP,
   computeRackLayout,
-  getRackSlotLocalX,
+  getPlacaLocalOffsetX,
+  getRackModuleSlotCentersX,
+  getSinglePlacaWidth,
   rackLocalToWorld,
 } from "@/domain/warehouse/rackLayout";
 import { resolvePalletName } from "./sceneItemFactory";
@@ -97,14 +106,19 @@ export function syncRackItemsInList(list, rackId, projectName = "33") {
         s >= 0 &&
         s < palletsPerLevel
       ) {
-        existingSlotMap.set(`${m}-${lvl}-${s}`, it);
+        const key = `${m}-${lvl}-${s}`;
+        if (!existingSlotMap.has(key)) existingSlotMap.set(key, []);
+        existingSlotMap.get(key).push(it);
       }
       continue;
     }
     baseList.push(it);
   }
 
-  const validSlotPallets = Array.from(existingSlotMap.values());
+  const validSlotPallets = [];
+  for (const group of existingSlotMap.values()) {
+    validSlotPallets.push(...group);
+  }
   
   const levelDefaultBoxCount = new Map();
   for (const p of validSlotPallets) {
@@ -132,15 +146,38 @@ export function syncRackItemsInList(list, rackId, projectName = "33") {
   const rackRotation = [...(rack.rotation || [0, 0, 0])];
   const now = Date.now();
   const syncedPallets = [];
+  const resolvedSlotMap = new Map();
+
+  const resolveTemplateSlotItems = (m, lvl, s) => {
+    if (m > 0) {
+      const prevModuleSlot = resolvedSlotMap.get(`${m - 1}-${lvl}-${s}`);
+      if (prevModuleSlot && prevModuleSlot.length > 0) return prevModuleSlot;
+    }
+    if (s > 0) {
+      const prevSlot = resolvedSlotMap.get(`${m}-${lvl}-${s - 1}`);
+      if (prevSlot && prevSlot.length > 0) return prevSlot;
+    }
+    return [];
+  };
 
   for (let m = 0; m < quantity; m += 1) {
     for (let lvl = 0; lvl < levels; lvl += 1) {
       const levelInfo = layout.levelsData[lvl];
       const ly = levelInfo ? levelInfo.surfaceY : 0;
 
+      const slotIsPlaca = Array.from({ length: palletsPerLevel }, (_, slotIdx) => {
+        const slotList = existingSlotMap.get(`${m}-${lvl}-${slotIdx}`) || [];
+        if (slotList.length > 0) {
+          return slotList.some((it) => isPlacaBase(it.props));
+        }
+        const tplList = resolveTemplateSlotItems(m, lvl, slotIdx);
+        return tplList.some((it) => isPlacaBase(it.props));
+      });
+      const slotCentersX = getRackModuleSlotCentersX(layout, m, slotIsPlaca);
+
       for (let s = 0; s < palletsPerLevel; s += 1) {
         const key = `${m}-${lvl}-${s}`;
-        const lx = getRackSlotLocalX(layout, m, s);
+        const lx = slotCentersX[s];
         const worldPos = rackLocalToWorld(
           rack.position || [0, 0, 0],
           rackRotation,
@@ -149,9 +186,136 @@ export function syncRackItemsInList(list, rackId, projectName = "33") {
           0
         );
 
-        const existing = existingSlotMap.get(key);
+        const existingSlotItems = existingSlotMap.get(key) || [];
+        const templateSlotItems =
+          existingSlotItems.length === 0 ? resolveTemplateSlotItems(m, lvl, s) : [];
+        const isNewSlot = existingSlotItems.length === 0;
+        const sourceItems = isNewSlot ? templateSlotItems : existingSlotItems;
+        const hasPlacaInSlot = sourceItems.some((it) => isPlacaBase(it.props));
+
+        if (hasPlacaInSlot) {
+          const placaWidth = getSinglePlacaWidth(PLACA_PLACA_GAP);
+          const sortedExisting = isNewSlot
+            ? []
+            : [...existingSlotItems].sort(
+                (a, b) => (a.props?.placaIndex ?? 0) - (b.props?.placaIndex ?? 0)
+              );
+          const byPlacaIndex = new Map();
+          for (const pl of sortedExisting) {
+            if (Number.isInteger(pl.props?.placaIndex)) {
+              byPlacaIndex.set(pl.props.placaIndex, pl);
+            }
+          }
+          const templateByIndex = new Map();
+          const sortedTemplates = [...sourceItems].sort(
+            (a, b) => (a.props?.placaIndex ?? 0) - (b.props?.placaIndex ?? 0)
+          );
+          for (const tpl of sortedTemplates) {
+            if (Number.isInteger(tpl.props?.placaIndex)) {
+              templateByIndex.set(tpl.props.placaIndex, tpl);
+            }
+          }
+          const fallbackTemplate = sortedTemplates[0] || null;
+          const createdForSlot = [];
+
+          for (let pIdx = 0; pIdx < PLACA_PLANK_COUNT; pIdx += 1) {
+            const pOffsetX = getPlacaLocalOffsetX(pIdx, PLACA_PLACA_GAP);
+            const pWorldPos = rackLocalToWorld(
+              rack.position || [0, 0, 0],
+              rackRotation,
+              lx + pOffsetX,
+              ly,
+              0
+            );
+            const existingPlaca = byPlacaIndex.get(pIdx);
+            if (existingPlaca) {
+              const clampedCount = Math.min(
+                PLACA_MAX_BOXES,
+                Math.max(0, parseInt(existingPlaca.props?.boxCount, 10) || 0)
+              );
+              const nextProps = {
+                ...existingPlaca.props,
+                palletBaseType: "placa",
+                placaIndex: pIdx,
+                width: placaWidth,
+                height: PLACA_HEIGHT,
+                boxType: "plastica",
+                boxCount: clampedCount,
+                isRackPallet: true,
+                rackId: rack.id,
+                rackModule: m,
+                rackLevel: lvl,
+                rackSlot: s,
+                parentFolderId,
+                parentFolderName,
+              };
+              const nextItem = {
+                ...existingPlaca,
+                isRackPallet: true,
+                rackId: rack.id,
+                parentFolderId,
+                parentFolderName,
+                position: pWorldPos,
+                rotation: rackRotation,
+                name: resolvePalletName(nextProps),
+                props: nextProps,
+              };
+              syncedPallets.push(nextItem);
+              createdForSlot.push(nextItem);
+            } else {
+              const tpl = templateByIndex.get(pIdx) || fallbackTemplate;
+              const srcProps = tpl?.props || {};
+              const placaId = `placa-${rack.id}-m${m}-l${lvl}-s${s}-p${pIdx}-${now}`;
+              const folderId = `folder_addr_${placaId}`;
+              const clampedCount = Math.min(
+                PLACA_MAX_BOXES,
+                Math.max(0, parseInt(srcProps.boxCount, 10) || 0)
+              );
+              const initialPlacaProps = {
+                boxCount: clampedCount,
+                boxType: "plastica",
+                boxColor: srcProps.boxColor || DEFAULT_BOX_COLOR,
+                addressType: srcProps.addressType || "D",
+                palletBaseType: "placa",
+                placaIndex: pIdx,
+                width: placaWidth,
+                height: PLACA_HEIGHT,
+                isRackPallet: true,
+                rackId: rack.id,
+                rackModule: m,
+                rackLevel: lvl,
+                rackSlot: s,
+                parentFolderId,
+                parentFolderName,
+                folderId,
+                folderName: defaultAddrCode,
+              };
+              const newItem = {
+                id: placaId,
+                type: "pallet",
+                isRackPallet: true,
+                rackId: rack.id,
+                parentFolderId,
+                parentFolderName,
+                folderId,
+                folderName: defaultAddrCode,
+                name: resolvePalletName(initialPlacaProps),
+                position: pWorldPos,
+                rotation: rackRotation,
+                hidden: Boolean(tpl?.hidden ?? rack.hidden),
+                props: initialPlacaProps,
+              };
+              syncedPallets.push(newItem);
+              createdForSlot.push(newItem);
+            }
+          }
+          resolvedSlotMap.set(key, createdForSlot);
+          continue;
+        }
+
+        const existing = existingSlotItems[0];
         if (existing) {
-          syncedPallets.push({
+          const nextItem = {
             ...existing,
             isRackPallet: true,
             rackId: rack.id,
@@ -169,15 +333,23 @@ export function syncRackItemsInList(list, rackId, projectName = "33") {
               parentFolderId,
               parentFolderName,
             },
-          });
+          };
+          syncedPallets.push(nextItem);
+          resolvedSlotMap.set(key, [nextItem]);
         } else {
+          const tpl = templateSlotItems[0] || null;
+          const srcProps = tpl?.props || {};
           const palletId = `pallet-${rack.id}-m${m}-l${lvl}-s${s}-${now}`;
           const folderId = `folder_addr_${palletId}`;
           const initialPalletProps = {
-            boxCount: levelDefaultBoxCount.get(lvl) || 0,
-            boxType: "plastica",
-            boxColor: DEFAULT_BOX_COLOR,
-            addressType: "D",
+            boxCount:
+              tpl !== null
+                ? parseInt(srcProps.boxCount, 10) || 0
+                : levelDefaultBoxCount.get(lvl) || 0,
+            boxType: srcProps.boxType || "plastica",
+            boxColor: srcProps.boxColor || DEFAULT_BOX_COLOR,
+            addressType: srcProps.addressType || "D",
+            ...(srcProps.orientacao ? { orientacao: srcProps.orientacao } : {}),
             isRackPallet: true,
             rackId: rack.id,
             rackModule: m,
@@ -188,7 +360,7 @@ export function syncRackItemsInList(list, rackId, projectName = "33") {
             folderId,
             folderName: defaultAddrCode,
           };
-          syncedPallets.push({
+          const newItem = {
             id: palletId,
             type: "pallet",
             isRackPallet: true,
@@ -200,9 +372,11 @@ export function syncRackItemsInList(list, rackId, projectName = "33") {
             name: resolvePalletName(initialPalletProps),
             position: worldPos,
             rotation: rackRotation,
-            hidden: Boolean(rack.hidden),
+            hidden: Boolean(tpl?.hidden ?? rack.hidden),
             props: initialPalletProps,
-          });
+          };
+          syncedPallets.push(newItem);
+          resolvedSlotMap.set(key, [newItem]);
         }
       }
     }

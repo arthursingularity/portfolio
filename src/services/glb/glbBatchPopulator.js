@@ -25,8 +25,10 @@ import {
 } from "@/domain/warehouse/drawerShelfConfig";
 import {
   PALLET_DEPTH,
-  PALLET_HEIGHT,
   PALLET_WIDTH,
+  getDefaultPlacaWidth,
+  getPalletBaseHeight,
+  isPlacaBase,
 } from "@/domain/warehouse/palletMetrics";
 import { getSharedStandardMaterial } from "@/three/materialCache";
 import {
@@ -43,6 +45,7 @@ import { getDrawerGeometries } from "@/three/geometries/drawerShelfGeometries";
 import {
   getCachedPalletBaseGeometry,
   getCachedPalletPlasticGeometries,
+  getCachedPlacaBaseGeometry,
 } from "@/three/geometries/palletGeometries";
 
 function addCrateMeshes(targetGroup, crates, geometry, materialOpts) {
@@ -233,15 +236,19 @@ export function populateBatchedExportGroup(targetGroup, item) {
   }
 
   if (item.type === "pallet") {
-    const pw = props.width ?? PALLET_WIDTH;
+    const placa = isPlacaBase(props);
+    const pw = props.width ?? (placa ? getDefaultPlacaWidth() : PALLET_WIDTH);
     const pd = props.depth ?? PALLET_DEPTH;
-    const ph = props.height ?? PALLET_HEIGHT;
+    const ph = getPalletBaseHeight(props);
     const palMat = getSharedStandardMaterial({
       color: props.color || "#c49a67",
       roughness: 0.78,
       metalness: 0.05,
     });
-    targetGroup.add(new THREE.Mesh(getCachedPalletBaseGeometry(pw, pd, ph), palMat));
+    const baseGeo = placa
+      ? getCachedPlacaBaseGeometry(pw, pd, ph)
+      : getCachedPalletBaseGeometry(pw, pd, ph);
+    targetGroup.add(new THREE.Mesh(baseGeo, palMat));
 
     if (isPalletDynamicAddress(props)) return;
 
@@ -253,7 +260,7 @@ export function populateBatchedExportGroup(targetGroup, item) {
       position: item.position,
       fallbackSeed: 12345,
     });
-    const boxType = props.boxType || "plastica";
+    const boxType = placa ? "plastica" : props.boxType || "plastica";
     const boxCount = parseInt(props.boxCount, 10) || 0;
     if (boxCount <= 0) return;
 
@@ -264,6 +271,7 @@ export function populateBatchedExportGroup(targetGroup, item) {
         boxColor: props.boxColor || DEFAULT_BOX_COLOR,
         seedBase,
         height: ph,
+        palletBaseType: placa ? "placa" : "palete",
       });
       const matOpts = { roughness: 0.65, metalness: 0.05 };
       addCrateMeshes(targetGroup, horizontal, geomHorizontal, matOpts);

@@ -9,10 +9,13 @@ import {
   PALLET_DEPTH,
   PALLET_HEIGHT,
   PALLET_WIDTH,
+  PLACA_HEIGHT,
+  getDefaultPlacaWidth,
 } from "@/domain/warehouse/palletMetrics";
 import {
   getCachedPalletBaseGeometry,
   getCachedPalletPlasticGeometries,
+  getCachedPlacaBaseGeometry,
 } from "@/three/geometries/palletGeometries";
 import { syncInstancedTranslationEntries } from "@/three/instancing";
 import {
@@ -33,6 +36,7 @@ function PalletLoadModel({
   boxType = "plastica",
   boxCount = 0,
   boxColor = DEFAULT_BOX_COLOR,
+  palletBaseType = "palete",
   itemId = null,
   modelId = null,
   colorSeed = null,
@@ -78,9 +82,15 @@ function PalletLoadModel({
     [wireframe]
   );
 
+  const isPlaca = palletBaseType === "placa";
+  const effectiveWidth = isPlaca && width === PALLET_WIDTH ? getDefaultPlacaWidth() : width;
+  const effectiveHeight = isPlaca ? PLACA_HEIGHT : height;
   const palletGeo = useMemo(
-    () => getCachedPalletBaseGeometry(width, depth, height),
-    [width, depth, height]
+    () =>
+      isPlaca
+        ? getCachedPlacaBaseGeometry(effectiveWidth, depth, effectiveHeight)
+        : getCachedPalletBaseGeometry(effectiveWidth, depth, effectiveHeight),
+    [isPlaca, effectiveWidth, depth, effectiveHeight]
   );
 
   const { geomHorizontal, geomVertical } = useMemo(
@@ -88,7 +98,7 @@ function PalletLoadModel({
     []
   );
 
-  const currentBoxType = boxType || "plastica";
+  const currentBoxType = isPlaca ? "plastica" : boxType || "plastica";
 
   const boxLayout = useMemo(() => {
     if (hideBoxes || currentBoxType !== "plastica") return { horizontal: [], vertical: [] };
@@ -96,9 +106,10 @@ function PalletLoadModel({
       boxCount: effectiveBoxCount,
       boxColor,
       seedBase,
-      height,
+      height: effectiveHeight,
+      palletBaseType: isPlaca ? "placa" : "palete",
     });
-  }, [hideBoxes, currentBoxType, effectiveBoxCount, boxColor, seedBase, height]);
+  }, [hideBoxes, currentBoxType, effectiveBoxCount, boxColor, seedBase, effectiveHeight, isPlaca]);
 
   useLayoutEffect(() => {
     if (horizRef.current && boxLayout.horizontal.length > 0) {

@@ -7,6 +7,7 @@ import {
   DEFAULT_BOX_COLOR,
   MAX_CAIXA_GANCHO_BOXES,
 } from "@/domain/warehouse/crateCatalog";
+import { PLACA_MAX_BOXES } from "@/domain/warehouse/palletMetrics";
 import AddressTypeToggle from "../shared/AddressTypeToggle";
 
 const BOX_TYPES = [
@@ -23,15 +24,50 @@ const BOX_TYPES = [
   },
 ];
 
+const PALLET_BASE_TYPES = [
+  { id: "palete", label: "Palete" },
+  { id: "placa", label: "Placa" },
+];
+
+const PLACA_BOX_SPEC = {
+  id: "plastica",
+  label: "Caixa Plástica",
+  max: PLACA_MAX_BOXES,
+  perTier: PLACA_MAX_BOXES,
+  gridCols: "grid-cols-3",
+  presets: [0, 1, 2],
+};
+
 /**
  * Editor de propriedades para Pallets e suas cargas (Plástica, Ulma M/P, Caixa Gancho).
+ * Para pallets de Porta-Paletes, permite alternar entre Palete tradicional e Placa fina.
  */
 export default function PalletPropertiesEditor({ item, onUpdateProps }) {
-  const boxType = item.props?.boxType || "plastica";
-  const spec = BOX_TYPES.find((t) => t.id === boxType) || BOX_TYPES[0];
+  const isRackPallet = Boolean(
+    item.isRackPallet || item.rackId || item.props?.rackId
+  );
+  const palletBaseType = item.props?.palletBaseType === "placa" ? "placa" : "palete";
+  const isPlaca = palletBaseType === "placa";
+
+  const boxType = isPlaca ? "plastica" : item.props?.boxType || "plastica";
+  const spec = isPlaca
+    ? PLACA_BOX_SPEC
+    : BOX_TYPES.find((t) => t.id === boxType) || BOX_TYPES[0];
   const boxCount = Math.min(spec.max, Math.max(0, Number(item.props?.boxCount) || 0));
   const boxColor = item.props?.boxColor || DEFAULT_BOX_COLOR;
   const tiers = boxCount > 0 ? Math.ceil(boxCount / spec.perTier) : 0;
+
+  const handleBaseTypeChange = (nextBaseType) => {
+    if (nextBaseType === "placa") {
+      onUpdateProps(item.id, {
+        palletBaseType: "placa",
+        boxType: "plastica",
+        boxCount: Math.min(boxCount, PLACA_MAX_BOXES),
+      });
+    } else {
+      onUpdateProps(item.id, { palletBaseType: "palete" });
+    }
+  };
 
   const handleBoxTypeChange = (nextType) => {
     const nextSpec = BOX_TYPES.find((t) => t.id === nextType) || BOX_TYPES[0];
@@ -59,30 +95,59 @@ export default function PalletPropertiesEditor({ item, onUpdateProps }) {
         onChange={(val) => onUpdateProps(item.id, { addressType: val })}
       />
 
-      <div className="flex flex-col gap-1.5">
-        <span className="text-[11px] font-medium text-white/55">
-          Tipo de Carga
-        </span>
-        <div className="grid grid-cols-2 gap-1.5">
-          {BOX_TYPES.map((typeOption) => {
-            const active = boxType === typeOption.id;
-            return (
-              <button
-                key={typeOption.id}
-                type="button"
-                onClick={() => handleBoxTypeChange(typeOption.id)}
-                className={`px-2 py-1.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
-                  active
-                    ? "bg-white text-black border-white"
-                    : "bg-white/[0.04] border-white/[0.08] text-white/70 hover:bg-white/[0.08] hover:text-white"
-                }`}
-              >
-                {typeOption.label}
-              </button>
-            );
-          })}
+      {isRackPallet && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[11px] font-medium text-white/55">
+            Tipo de Palete
+          </span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {PALLET_BASE_TYPES.map((baseOption) => {
+              const active = palletBaseType === baseOption.id;
+              return (
+                <button
+                  key={baseOption.id}
+                  type="button"
+                  onClick={() => handleBaseTypeChange(baseOption.id)}
+                  className={`px-2 py-1.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? "bg-white text-black border-white"
+                      : "bg-white/[0.04] border-white/[0.08] text-white/70 hover:bg-white/[0.08] hover:text-white"
+                  }`}
+                >
+                  {baseOption.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
+
+      {!isPlaca && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[11px] font-medium text-white/55">
+            Tipo de Carga
+          </span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {BOX_TYPES.map((typeOption) => {
+              const active = boxType === typeOption.id;
+              return (
+                <button
+                  key={typeOption.id}
+                  type="button"
+                  onClick={() => handleBoxTypeChange(typeOption.id)}
+                  className={`px-2 py-1.5 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? "bg-white text-black border-white"
+                      : "bg-white/[0.04] border-white/[0.08] text-white/70 hover:bg-white/[0.08] hover:text-white"
+                  }`}
+                >
+                  {typeOption.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">

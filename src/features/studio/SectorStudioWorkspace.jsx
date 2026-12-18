@@ -59,6 +59,7 @@ export default function SectorStudioWorkspace() {
     updateTransform,
     updateTransforms,
     updateProps,
+    updatePropsMany,
     updateName,
     duplicateItem,
     multiplyColumns,
@@ -345,6 +346,7 @@ export default function SectorStudioWorkspace() {
             selectedItems={selectedItems}
             items={items}
             onUpdateProps={updateProps}
+            onUpdatePropsMany={updatePropsMany}
             onUpdateTransform={updateTransform}
             onUpdateTransforms={updateTransforms}
             onMultiplyColumns={multiplyColumns}

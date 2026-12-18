@@ -27,8 +27,10 @@ import {
 import { BATCHED_ITEM_TYPES } from "@/domain/warehouse/modelCapabilities";
 import {
   PALLET_DEPTH,
-  PALLET_HEIGHT,
   PALLET_WIDTH,
+  getDefaultPlacaWidth,
+  getPalletBaseHeight,
+  isPlacaBase,
 } from "@/domain/warehouse/palletMetrics";
 import {
   getCachedBoxCrateGeometry,
@@ -44,6 +46,7 @@ import { getDrawerGeometries } from "@/three/geometries/drawerShelfGeometries";
 import {
   getCachedPalletBaseGeometry,
   getCachedPalletPlasticGeometries,
+  getCachedPlacaBaseGeometry,
 } from "@/three/geometries/palletGeometries";
 import { getInstancedStandardMaterial } from "@/three/materialCache";
 
@@ -312,11 +315,14 @@ export function buildInstancedSceneBuckets(items) {
 
     if (item.type === "pallet") {
       const props = item.props || {};
-      const pw = props.width ?? PALLET_WIDTH;
+      const placa = isPlacaBase(props);
+      const pw = props.width ?? (placa ? getDefaultPlacaWidth() : PALLET_WIDTH);
       const pd = props.depth ?? PALLET_DEPTH;
-      const ph = props.height ?? PALLET_HEIGHT;
-      const palKey = `${Number(pw).toFixed(4)}_${Number(pd).toFixed(4)}_${Number(ph).toFixed(4)}`;
-      const palGeo = getCachedPalletBaseGeometry(pw, pd, ph);
+      const ph = getPalletBaseHeight(props);
+      const palKey = `${placa ? "placa" : "pal"}_${Number(pw).toFixed(4)}_${Number(pd).toFixed(4)}_${Number(ph).toFixed(4)}`;
+      const palGeo = placa
+        ? getCachedPlacaBaseGeometry(pw, pd, ph)
+        : getCachedPalletBaseGeometry(pw, pd, ph);
       const palCol = _palCol.set(props.color || "#c49a67");
 
       _tmpQuat.identity();
@@ -336,7 +342,7 @@ export function buildInstancedSceneBuckets(items) {
         fallbackSeed: 12345,
       });
 
-      const boxType = props.boxType || "plastica";
+      const boxType = placa ? "plastica" : props.boxType || "plastica";
       const boxCount = parseInt(props.boxCount, 10) || 0;
       if (boxCount <= 0) continue;
 
@@ -346,6 +352,7 @@ export function buildInstancedSceneBuckets(items) {
           boxColor: props.boxColor || DEFAULT_BOX_COLOR,
           seedBase,
           height: ph,
+          palletBaseType: placa ? "placa" : "palete",
         });
         for (let bIdx = 0; bIdx < horizontal.length; bIdx++) {
           const b = horizontal[bIdx];

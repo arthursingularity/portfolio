@@ -495,14 +495,19 @@ export function useSectorStudioStore(projectName = "33") {
               ("boxType" in propUpdates ||
                 "boxColor" in propUpdates ||
                 "boxCount" in propUpdates ||
-                "addressType" in propUpdates);
+                "addressType" in propUpdates ||
+                "palletBaseType" in propUpdates);
             const shouldSyncBoxName =
               item.type === "box" &&
               ("addressType" in propUpdates ||
                 "maxHeight" in propUpdates ||
                 "boxColor" in propUpdates ||
                 "selectedColors" in propUpdates ||
-                "boxColors" in propUpdates);
+                "boxColors" in propUpdates ||
+                "doubleRail" in propUpdates ||
+                "trilhoDuplo" in propUpdates ||
+                "boxMode" in propUpdates ||
+                "columnCount" in propUpdates);
             return {
               ...item,
               ...(shouldSyncPalletName ? { name: resolvePalletName(nextProps) } : {}),
@@ -670,7 +675,11 @@ export function useSectorStudioStore(projectName = "33") {
               "maxHeight" in propUpdates ||
               "boxColor" in propUpdates ||
               "selectedColors" in propUpdates ||
-              "boxColors" in propUpdates;
+              "boxColors" in propUpdates ||
+              "doubleRail" in propUpdates ||
+              "trilhoDuplo" in propUpdates ||
+              "boxMode" in propUpdates ||
+              "columnCount" in propUpdates;
             kept.push({
               ...it,
               ...(shouldSyncBoxName ? { name: getBoxRailAddressCodeName(nextProps) } : {}),

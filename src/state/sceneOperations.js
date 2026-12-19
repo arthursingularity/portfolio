@@ -1182,12 +1182,13 @@ export function syncAddressFoldersInList(prev, nextPrefix, prevPrefix) {
     let nextName = it.name;
     if (
       it.type === "pallet" &&
-      /^PALLET_MAD_CXBR(_DIN)?$/i.test(String(it.name || "").trim())
+      (/^PALLET_MAD_CXBR(_DIN)?$/i.test(String(it.name || "").trim()) ||
+        (isPlacaBase(it.props) && /^\d{3}[FD]PM\d{2}$/i.test(String(it.name || "").trim())))
     ) {
       nextName = resolvePalletName(it.props);
     } else if (
       it.type === "box" &&
-      /^Caixas?\s+(brancas?|pl[aá]sticas?)(\s+\d+)?$/i.test(
+      /^(?:Caixas?\s+(brancas?|pl[aá]sticas?)(\s+\d+)?|\d{3}[FD]TR\d{2}(?:-0[12])?)$/i.test(
         String(it.name || "").trim()
       )
     ) {
@@ -1551,7 +1552,12 @@ export function computeBoxRailMultiplication({
       target.folderId && !String(target.folderId).startsWith("folder_box_")
         ? target.folderId
         : `folder_addr_${target.id}`;
-    const boxCodeName = getBoxRailAddressCodeName(target.props);
+    const boxCodeName = getBoxRailAddressCodeName({
+      ...target.props,
+      boxMode: "conjunto",
+      columnCount: count,
+      isMultiplied: true,
+    });
 
     return items.map((it) => {
       if (it.id !== target.id) return it;
